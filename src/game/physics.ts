@@ -210,6 +210,8 @@ export class GameEngine {
       onlineId?: string
     ): Player => {
       const club = team === 'red' ? homeClub : awayClub;
+      const baseMass = isOlympic ? 1.35 : isGrand ? 1.18 : 1.0;
+      const roleMassBonus = num === 1 || num === 4 ? 1.08 : num === 8 ? 1.03 : 1.0;
       return {
         id: team,
         onlineId,
@@ -234,6 +236,7 @@ export class GameEngine {
         tapTimestamps: [],
         isSuperShot: false,
         superShotActiveTimer: 0,
+        mass: baseMass * roleMassBonus,
       };
     };
 
@@ -349,6 +352,7 @@ export class GameEngine {
       vy: 0,
       radius: ballRadius,
       rotation: 0,
+      spin: 0,
       lastTouch: null,
       speedTrail: [],
       isSuperShot: false,
@@ -364,6 +368,7 @@ export class GameEngine {
     this.ball.vx = 0;
     this.ball.vy = 0;
     this.ball.rotation = 0;
+    this.ball.spin = 0;
     this.ball.speedTrail = [];
     this.ball.isSuperShot = false;
     this.outOfBoundsGraceTimer = 0;
@@ -522,6 +527,7 @@ export class GameEngine {
       this.ball.y = this.setPiece.spotY;
       this.ball.vx = 0;
       this.ball.vy = 0;
+      this.ball.spin = 0;
       if (this.setPiece.timer <= 0) {
         this.clearSetPiece();
       }
@@ -587,6 +593,7 @@ export class GameEngine {
         vx: this.ball.vx,
         vy: this.ball.vy,
         rotation: this.ball.rotation,
+        spin: this.ball.spin,
         isSuperShot: this.ball.isSuperShot,
       },
       playerRed: {
@@ -664,6 +671,7 @@ export class GameEngine {
       this.ball.vx = frame.ball.vx;
       this.ball.vy = frame.ball.vy;
       this.ball.rotation = frame.ball.rotation;
+      this.ball.spin = frame.ball.spin || 0;
       this.ball.isSuperShot = !!frame.ball.isSuperShot;
 
       this.playerRed.x = frame.playerRed.x;
@@ -919,15 +927,16 @@ export class GameEngine {
   }
 
   public triggerTouchKick(team: TeamId) {
-    const player = team === 'red' ? this.playerRed : this.playerBlue;
-    this.registerKickTap(player);
-    if (team === 'red') {
-      this.touchRed.kick = true;
-    } else {
-      this.touchBlue.kick = true;
+    let player = team === 'red' ? this.playerRed : this.playerBlue;
+    if (this.settings.mode === 'online_room' && this.settings.localOnlinePlayerId) {
+      const found = this.getActivePlayers().find((p) => p.onlineId === this.settings.localOnlinePlayerId);
+      if (found) player = found;
     }
+    this.registerKickTap(player);
+    const touch = team === 'red' ? this.touchRed : this.touchBlue;
+    touch.kick = true;
     if (player.kickCooldown <= 0) {
-      this.attemptKick(player);
+      this.attemptKick(player, touch.x, touch.y);
     }
   }
 
@@ -951,39 +960,51 @@ export class GameEngine {
   public applyPlayerMovement(player: Player, dx: number, dy: number, dt: number) {
     const isOlympic = this.settings.stadiumType === 'olympic';
     const isGrand = this.settings.stadiumType === 'grand_stadium';
+    const isGreenTurf = (this.settings.pitchColor || 'green') === 'green';
     const speedMult = this.settings.playerSpeedMultiplier || 1;
-    const ACCEL = (isOlympic ? 7800 : isGrand ? 5700 : 4050) * speedMult;
-    const MAX_SPEED = (isOlympic ? 620 : isGrand ? 435 : 330) * speedMult;
+    const massFactor = 1 / Math.sqrt(player.mass || 1);
 
-    // Rapid counter-braking (Active Braking) for ultra-sharp instant turn response
-    if (dx !== 0) {
-      if ((dx > 0 && player.vx < -15) || (dx < 0 && player.vx > 15)) {
-        player.vx *= 0.55; // instant braking impulse
-      }
-    }
-    if (dy !== 0) {
-      if ((dy > 0 && player.vy < -15) || (dy < 0 && player.vy > 15)) {
-        player.vy *= 0.55; // instant braking impulse
-      }
-    }
+    // Physical inertia & acceleration tuned to feel weighty yet crisp:
+    // Natural grass offers stronger cleat grip; black arena turf glides slightly faster.
+    const turfGrip = isGreenTurf ? 1.06 : 0.94;
+    const baseAccel = (isOlympic ? 3400 : isGrand ? 2550 : 1850) * speedMult * turfGrip * massFactor;
+    const MAX_SPEED = (isOlympic ? 620 : isGrand ? 435 : 330) * speedMult;
 
     if (dx !== 0 || dy !== 0) {
       const len = Math.hypot(dx, dy);
       const ndx = dx / len;
       const ndy = dy / len;
 
-      player.vx += ndx * ACCEL * dt;
-      player.vy += ndy * ACCEL * dt;
-
-      // Cap speed
       const curSpeed = Math.hypot(player.vx, player.vy);
-      if (curSpeed > MAX_SPEED) {
-        player.vx = (player.vx / curSpeed) * MAX_SPEED;
-        player.vy = (player.vy / curSpeed) * MAX_SPEED;
+      let effectiveAccel = baseAccel;
+
+      // Realistic counter-steering inertia: when cutting against current momentum,
+      // cleats dig in with progressive braking traction + brief momentum slide (no instant velocity snap!)
+      if (curSpeed > 40) {
+        const align = (player.vx * ndx + player.vy * ndy) / curSpeed;
+        if (align < -0.2) {
+          // Strong cleat braking traction without erasing momentum in 1 frame
+          effectiveAccel *= 1.48 * turfGrip;
+          if (curSpeed > MAX_SPEED * 0.55 && Math.random() < 0.42) {
+            this.spawnGrassParticle(player.x, player.y + player.radius * 0.65);
+          }
+        }
       }
 
-      // Add gentle grass particles when running fast
-      if (curSpeed > 150 && Math.random() < 0.25) {
+      player.vx += ndx * effectiveAccel * dt;
+      player.vy += ndy * effectiveAccel * dt;
+
+      // Soft physical speed cap (smooth bleed above MAX_SPEED rather than hard clipping)
+      const newSpeed = Math.hypot(player.vx, player.vy);
+      if (newSpeed > MAX_SPEED) {
+        const bleed = 1 - Math.min(1, dt * 10);
+        const clampedSpeed = MAX_SPEED + (newSpeed - MAX_SPEED) * bleed;
+        player.vx = (player.vx / newSpeed) * clampedSpeed;
+        player.vy = (player.vy / newSpeed) * clampedSpeed;
+      }
+
+      // Gentle turf particles while sprinting
+      if (newSpeed > MAX_SPEED * 0.52 && Math.random() < 0.2) {
         this.spawnGrassParticle(player.x, player.y + player.radius * 0.6);
       }
     }
@@ -1018,9 +1039,9 @@ export class GameEngine {
       if (inputLen > 0.01) {
         const idx = inputDx / inputLen;
         const idy = inputDy / inputLen;
-        if (dirX * idx + dirY * idy > -0.2) {
-          dirX = dirX * 0.72 + idx * 0.28;
-          dirY = dirY * 0.72 + idy * 0.28;
+        if (dirX * idx + dirY * idy > -0.25) {
+          dirX = dirX * 0.74 + idx * 0.26;
+          dirY = dirY * 0.74 + idy * 0.26;
           const n = Math.hypot(dirX, dirY) || 1;
           dirX /= n;
           dirY /= n;
@@ -1046,33 +1067,53 @@ export class GameEngine {
         }
       }
 
-      // Add directional bias towards target goal if facing forward
+      // Very light target assist when kicking forward (leaves genuine room for curve & corner aiming)
       const targetGoalX = player.id === 'red' ? pitch.width - margin.x : margin.x;
       const targetGoalY = pitch.height / 2;
       const toGoalX = targetGoalX - this.ball.x;
       const toGoalY = targetGoalY - this.ball.y;
-      const toGoalDist = Math.hypot(toGoalX, toGoalY);
+      const toGoalDist = Math.hypot(toGoalX, toGoalY) || 1;
 
-      // Slight homing curve towards goal if kicked forwards
-      if ((player.id === 'red' && dirX > 0) || (player.id === 'blue' && dirX < 0)) {
-        dirX = dirX * 0.75 + (toGoalX / toGoalDist) * 0.25;
-        dirY = dirY * 0.75 + (toGoalY / toGoalDist) * 0.25;
-        const norm = Math.hypot(dirX, dirY);
+      if ((player.id === 'red' && dirX > 0.15) || (player.id === 'blue' && dirX < -0.15)) {
+        dirX = dirX * 0.90 + (toGoalX / toGoalDist) * 0.10;
+        dirY = dirY * 0.90 + (toGoalY / toGoalDist) * 0.10;
+        const norm = Math.hypot(dirX, dirY) || 1;
         dirX /= norm;
         dirY /= norm;
       }
 
-      // 3 KERE BASILDIĞINDA: SÜPER ŞUT 2X HIZ
-      const isSuper = player.isSuperShot;
+      // -------------------------------------------------------------
+      // FALSO & KAVİS MEKANİĞİ (BALL SPIN / ANGULAR VELOCITY)
+      // Player moving/steering laterally while striking imparts true curve spin!
+      // -------------------------------------------------------------
+      const tangentX = -dirY;
+      const tangentY = dirX;
+      const lateralPlayerVel = player.vx * tangentX + player.vy * tangentY;
+      const lateralInput = inputLen > 0.01 ? (inputDx / inputLen) * tangentX + (inputDy / inputLen) * tangentY : 0;
+
+      // Also include side-foot strike offset between player's movement vector & player->ball normal
       const isOlympic = this.settings.stadiumType === 'olympic';
       const isGrand = this.settings.stadiumType === 'grand_stadium';
-      const basePower = isOlympic ? 1650 : isGrand ? 1220 : 860;
+      const speedNormRef = (isOlympic ? 540 : isGrand ? 390 : 300) * (this.settings.playerSpeedMultiplier || 1);
+
+      const isSuper = player.isSuperShot;
+      let computedSpin = (lateralPlayerVel / speedNormRef) * 12.5 + lateralInput * 5.2;
+      if (isSuper) computedSpin *= 1.25;
+      // Blend with existing spin on the ball so glancing volleys whip naturally
+      this.ball.spin = Math.max(-19, Math.min(19, this.ball.spin * 0.25 + computedSpin));
+
+      // 3 KERE BASILDIĞINDA: SÜPER ŞUT 2X HIZ (Hem normal hem süper şut şiddeti yarıya düşürüldü)
+      const basePower = isOlympic ? 825 : isGrand ? 610 : 430;
       const KICK_POWER = isSuper ? basePower * 2.0 : basePower; // 2X SPEED!
 
-      this.ball.vx = dirX * KICK_POWER + player.vx * 0.25;
-      this.ball.vy = dirY * KICK_POWER + player.vy * 0.25;
+      this.ball.vx = dirX * KICK_POWER + player.vx * 0.32;
+      this.ball.vy = dirY * KICK_POWER + player.vy * 0.32;
       this.ball.lastTouch = player.id;
       this.ball.isSuperShot = isSuper;
+
+      // Slight physical recoil from striking a heavy football cleanly
+      player.vx -= dirX * 22;
+      player.vy -= dirY * 22;
 
       // Stats
       player.shots++;
@@ -1097,8 +1138,8 @@ export class GameEngine {
       soundManager.playKick(0.3);
       const moveSpeed = Math.hypot(player.vx, player.vy);
       if (moveSpeed > 50) {
-        player.vx *= 1.2;
-        player.vy *= 1.2;
+        player.vx *= 1.18;
+        player.vy *= 1.18;
       } else if (inputDx !== 0 || inputDy !== 0) {
         const len = Math.hypot(inputDx, inputDy) || 1;
         player.vx += (inputDx / len) * 90;
@@ -1108,11 +1149,19 @@ export class GameEngine {
   }
 
   private updatePlayerPhysics(player: Player, dt: number) {
-    // Damping
-    const FRICTION = 0.91;
+    // Realistic momentum glide & turf-dependent rolling friction
+    const isGreenTurf = (this.settings.pitchColor || 'green') === 'green';
+    // Lower factor = stops slightly faster on grass; higher factor = smoother arena slide on black turf
+    const FRICTION = isGreenTurf ? 0.922 : 0.942;
     const frictionFactor = Math.pow(FRICTION, dt * 60);
     player.vx *= frictionFactor;
     player.vy *= frictionFactor;
+
+    const speed = Math.hypot(player.vx, player.vy);
+    if (speed < 3.5) {
+      player.vx = 0;
+      player.vy = 0;
+    }
 
     // Position update
     player.x += player.vx * dt;
@@ -1242,12 +1291,18 @@ export class GameEngine {
       const ny = dy / dist;
       const overlap = minDist - dist;
 
-      // Clean position separation with safety margin to prevent sticking
-      const separation = overlap * 0.52;
-      p1.x -= nx * separation;
-      p1.y -= ny * separation;
-      p2.x += nx * separation;
-      p2.y += ny * separation;
+      const m1 = p1.mass || 1;
+      const m2 = p2.mass || 1;
+      const invM1 = 1 / m1;
+      const invM2 = 1 / m2;
+      const totalInvMass = invM1 + invM2;
+
+      // Mass-weighted separation for authentic physical presence
+      const sepFactor = 1.04;
+      p1.x -= nx * overlap * (invM1 / totalInvMass) * sepFactor;
+      p1.y -= ny * overlap * (invM1 / totalInvMass) * sepFactor;
+      p2.x += nx * overlap * (invM2 / totalInvMass) * sepFactor;
+      p2.y += ny * overlap * (invM2 / totalInvMass) * sepFactor;
 
       // Relative velocity: velocity of p2 relative to p1
       const rvx = p2.vx - p1.vx;
@@ -1258,16 +1313,34 @@ export class GameEngine {
 
       // CRITICAL: ONLY apply impulse if discs are moving TOWARDS each other!
       if (velAlongNormal < 0) {
-        const RESTITUTION = 0.55;
-        const impulse = -(1 + RESTITUTION) * velAlongNormal * 0.5;
+        // Shoulder-to-shoulder physical challenge: higher-momentum player pushes through smoothly
+        const RESTITUTION = 0.44;
+        const impulse = -(1 + RESTITUTION) * velAlongNormal / totalInvMass;
 
-        p1.vx -= nx * impulse;
-        p1.vy -= ny * impulse;
-        p2.vx += nx * impulse;
-        p2.vy += ny * impulse;
+        p1.vx -= nx * impulse * invM1;
+        p1.vy -= ny * impulse * invM1;
+        p2.vx += nx * impulse * invM2;
+        p2.vy += ny * impulse * invM2;
 
-        soundManager.playBounce();
-        this.spawnSparks((p1.x + p2.x) / 2, (p1.y + p2.y) / 2, 4);
+        // Tangential shoulder rub friction (omuz omuza mücadele direnci)
+        const tx = -ny;
+        const ty = nx;
+        const velAlongTangent = rvx * tx + rvy * ty;
+        const SHOULDER_FRICTION = 0.14;
+        const tangentImpulse = -velAlongTangent * SHOULDER_FRICTION / totalInvMass;
+        p1.vx -= tx * tangentImpulse * invM1;
+        p1.vy -= ty * tangentImpulse * invM1;
+        p2.vx += tx * tangentImpulse * invM2;
+        p2.vy += ty * tangentImpulse * invM2;
+
+        const impactIntensity = Math.abs(velAlongNormal);
+        if (impactIntensity > 120) {
+          soundManager.playBounce();
+          this.spawnSparks((p1.x + p2.x) / 2, (p1.y + p2.y) / 2, impactIntensity > 340 ? 7 : 3);
+        }
+        if (impactIntensity > 380) {
+          this.cameraShake = Math.max(this.cameraShake, Math.min(7, impactIntensity / 90));
+        }
       }
     }
   }
@@ -1308,6 +1381,7 @@ export class GameEngine {
     this.ball.y = spotY;
     this.ball.vx = 0;
     this.ball.vy = 0;
+    this.ball.spin = 0;
     this.ball.isSuperShot = false;
     this.ball.speedTrail = [];
 
@@ -1371,50 +1445,79 @@ export class GameEngine {
   }
 
   private updateBallPhysics(dt: number) {
-    // Smooth Haxball grass friction: fast shots glide cleanly, normal touches roll smoothly ahead without sticking
-    const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
-    const isShotSpeed = ballSpeed > 520;
-    const BALL_DAMPING = isShotSpeed ? 0.988 : 0.976;
+    const isGreenTurf = (this.settings.pitchColor || 'green') === 'green';
+    let ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+
+    // -------------------------------------------------------------
+    // 1. MAGNUS FORCE (Falso / Kavis):
+    // Spin creates perpendicular aerodynamic acceleration proportional to spin * speed!
+    // -------------------------------------------------------------
+    if (ballSpeed > 55 && Math.abs(this.ball.spin) > 0.15) {
+      const perpX = -this.ball.vy / ballSpeed;
+      const perpY = this.ball.vx / ballSpeed;
+      const MAGNUS_COEFF = 0.088;
+      const magnusAccel = this.ball.spin * ballSpeed * MAGNUS_COEFF;
+      this.ball.vx += perpX * magnusAccel * dt;
+      this.ball.vy += perpY * magnusAccel * dt;
+      ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+    }
+
+    // -------------------------------------------------------------
+    // 2. TURF-AWARE DAMPING & ROLLING DRAG
+    // -------------------------------------------------------------
+    const isShotSpeed = ballSpeed > 260;
+    const BALL_DAMPING = isGreenTurf
+      ? (isShotSpeed ? 0.986 : 0.973)
+      : (isShotSpeed ? 0.991 : 0.981);
     const dampingFactor = Math.pow(BALL_DAMPING, dt * 60);
     this.ball.vx *= dampingFactor;
     this.ball.vy *= dampingFactor;
 
     // Gentle linear grass rolling drag
     if (ballSpeed > 0.01) {
-      const LINEAR_DRAG = isShotSpeed ? 12 : 16;
+      const LINEAR_DRAG = isGreenTurf ? (isShotSpeed ? 13 : 18) : (isShotSpeed ? 9 : 12);
       const speedDrop = Math.min(ballSpeed, LINEAR_DRAG * dt);
       const scale = (ballSpeed - speedDrop) / ballSpeed;
       this.ball.vx *= scale;
       this.ball.vy *= scale;
     }
 
+    // Spin decay: slows gradually while soaring fast, decays faster on grass roll
+    const spinDecay = Math.pow(isShotSpeed ? 0.988 : 0.958, dt * 60);
+    this.ball.spin *= spinDecay;
+    if (Math.abs(this.ball.spin) < 0.08) {
+      this.ball.spin = 0;
+    }
+
     const updatedSpeed = Math.hypot(this.ball.vx, this.ball.vy);
     if (updatedSpeed < 4) {
       this.ball.vx = 0;
       this.ball.vy = 0;
+      this.ball.spin = 0;
     }
 
     // Position
     this.ball.x += this.ball.vx * dt;
     this.ball.y += this.ball.vy * dt;
 
-    // Rotation
-    this.ball.rotation += (updatedSpeed * dt) / this.ball.radius;
+    // Visual rotation combines forward rolling + angular spin
+    this.ball.rotation += (updatedSpeed * dt) / this.ball.radius + this.ball.spin * dt * 1.15;
 
     // Clear super shot flag once ball slows down below threshold
-    if (this.ball.isSuperShot && updatedSpeed < 320) {
+    if (this.ball.isSuperShot && updatedSpeed < 220) {
       this.ball.isSuperShot = false;
     }
 
-    // Speed trail for fast shots & super shots
-    if (updatedSpeed > 340) {
+    // Speed trail for fast shots, curved spin shots & super shots
+    if (updatedSpeed > 220 || Math.abs(this.ball.spin) > 4.5) {
       this.ball.speedTrail.unshift({
         x: this.ball.x,
         y: this.ball.y,
-        alpha: this.ball.isSuperShot ? 0.95 : 0.7,
+        alpha: this.ball.isSuperShot ? 0.95 : Math.min(0.8, 0.45 + Math.abs(this.ball.spin) * 0.025),
         isSuper: this.ball.isSuperShot,
+        spin: this.ball.spin,
       });
-      const maxTrail = this.ball.isSuperShot ? 14 : 7;
+      const maxTrail = this.ball.isSuperShot ? 15 : Math.abs(this.ball.spin) > 4.5 ? 11 : 7;
       if (this.ball.speedTrail.length > maxTrail) {
         this.ball.speedTrail.pop();
       }
@@ -1462,13 +1565,22 @@ export class GameEngine {
       const rvy = this.ball.vy - player.vy;
       const velAlongNormal = rvx * nx + rvy * ny;
 
-      // Authentic Haxball circle-circle collision with low restitution (0.1):
-      // Keeps only a small bounce so the ball stays close & controllable in every direction (vertical, horizontal, diagonal)
-      // without ever sticking to the player's foot.
+      // Glancing tangential contact imparts gentle side-spin during dribbling / tight turns
+      const tx = -ny;
+      const ty = nx;
+      const relTangentVel = (player.vx - this.ball.vx) * tx + (player.vy - this.ball.vy) * ty;
+      if (Math.abs(relTangentVel) > 45) {
+        this.ball.spin = Math.max(
+          -16,
+          Math.min(16, this.ball.spin * 0.65 + (relTangentVel / Math.max(12, this.ball.radius)) * 0.14)
+        );
+      }
+
+      // Authentic circle-circle collision with realistic cushioned dribble restitution + mass ratio
       if (velAlongNormal < 0) {
-        const RESTITUTION = 0.1;
-        const invMassBall = 0.88;
-        const invMassPlayer = 0.12;
+        const RESTITUTION = 0.16;
+        const invMassBall = 0.86;
+        const invMassPlayer = 0.14 / (player.mass || 1);
         const impulse = -(1 + RESTITUTION) * velAlongNormal / (invMassBall + invMassPlayer);
 
         this.ball.vx += nx * impulse * invMassBall;
@@ -1476,7 +1588,7 @@ export class GameEngine {
         player.vx -= nx * impulse * invMassPlayer;
         player.vy -= ny * impulse * invMassPlayer;
 
-        if (Math.abs(velAlongNormal) > 260) {
+        if (Math.abs(velAlongNormal) > 250) {
           soundManager.playBounce();
         }
       }
@@ -1522,8 +1634,15 @@ export class GameEngine {
     const postR = pitch.postRadius;
     const isOlympic = this.settings.stadiumType === 'olympic';
     const isGrand = this.settings.stadiumType === 'grand_stadium';
+    const isGreenTurf = (this.settings.pitchColor || 'green') === 'green';
 
-    // Goal posts positions (check posts first so post hits bounce realistically!)
+    // Wall/Turf restitution factor (black synthetic arena rebounds slightly livelier than grass)
+    const WALL_RESTITUTION = isGreenTurf ? 0.78 : 0.85;
+
+    // -------------------------------------------------------------
+    // HIGH-RESTITUTION METALLIC GOALPOST COLLISION (Direkten Dönen Top!)
+    // Includes steel post elasticity (0.94) + spin-to-tangent ricochet deflection
+    // -------------------------------------------------------------
     const leftTopPost = { x: pitchLeft, y: goalTop };
     const leftBottomPost = { x: pitchLeft, y: goalBottom };
     const rightTopPost = { x: pitchRight, y: goalTop };
@@ -1543,11 +1662,27 @@ export class GameEngine {
 
         const dot = this.ball.vx * nx + this.ball.vy * ny;
         if (dot < 0) {
-          this.ball.vx = (this.ball.vx - 2 * dot * nx) * 0.88;
-          this.ball.vy = (this.ball.vy - 2 * dot * ny) * 0.88;
+          const tx = -ny;
+          const ty = nx;
+          const tanVel = this.ball.vx * tx + this.ball.vy * ty;
+          const POST_RESTITUTION = 0.94;
+
+          // Reflect normal velocity with crisp steel post restitution
+          const reflectedNormal = -dot * POST_RESTITUTION;
+          // Spin bites against steel cylinder creating dramatic ricochet angle
+          const spinKick = this.ball.spin * r * 0.42;
+          const newTanVel = tanVel * 0.95 + spinKick;
+
+          this.ball.vx = nx * reflectedNormal + tx * newTanVel;
+          this.ball.vy = ny * reflectedNormal + ty * newTanVel;
+
+          // Update ball spin dynamically from glancing post scrape
+          this.ball.spin = Math.max(-20, Math.min(20, -this.ball.spin * 0.55 + (tanVel / r) * 0.35));
+
           soundManager.playPostHit();
-          this.cameraShake = Math.max(this.cameraShake, 6);
-          this.spawnSparks(post.x, post.y, 8);
+          const impactSpeed = Math.abs(dot);
+          this.cameraShake = Math.max(this.cameraShake, Math.min(14, 5 + impactSpeed / 120));
+          this.spawnSparks(post.x + nx * postR, post.y + ny * postR, 12);
         }
       }
     }
@@ -1555,17 +1690,21 @@ export class GameEngine {
     const setPiecesEnabled = this.settings.enableSetPieces !== false;
     const canTriggerOut = setPiecesEnabled && this.outOfBoundsGraceTimer <= 0;
 
-    // 1. TOP & BOTTOM TOUCHLINES -> TAÇ (THROW-IN) OR WALL BOUNCE
+    // 1. TOP & BOTTOM TOUCHLINES -> TAÇ (THROW-IN) OR HIGH-PRECISION WALL BOUNCE
     if (!setPiecesEnabled) {
       if (this.ball.y - r < pitchTop) {
         this.ball.y = pitchTop + r;
-        this.ball.vy = Math.abs(this.ball.vy) * 0.78;
-        if (Math.abs(this.ball.vy) > 180) soundManager.playBounce();
+        this.ball.vy = Math.abs(this.ball.vy) * WALL_RESTITUTION;
+        this.ball.vx += this.ball.spin * r * 0.25;
+        this.ball.spin *= -0.65;
+        if (Math.abs(this.ball.vy) > 150) soundManager.playBounce();
       }
       if (this.ball.y + r > pitchBottom) {
         this.ball.y = pitchBottom - r;
-        this.ball.vy = -Math.abs(this.ball.vy) * 0.78;
-        if (Math.abs(this.ball.vy) > 180) soundManager.playBounce();
+        this.ball.vy = -Math.abs(this.ball.vy) * WALL_RESTITUTION;
+        this.ball.vx -= this.ball.spin * r * 0.25;
+        this.ball.spin *= -0.65;
+        if (Math.abs(this.ball.vy) > 150) soundManager.playBounce();
       }
     } else {
       if (this.ball.y < pitchTop - r * 0.35) {
@@ -1576,7 +1715,7 @@ export class GameEngine {
           return;
         } else {
           this.ball.y = pitchTop + r;
-          this.ball.vy = Math.abs(this.ball.vy) * 0.4;
+          this.ball.vy = Math.abs(this.ball.vy) * 0.45;
         }
       }
       if (this.ball.y > pitchBottom + r * 0.35) {
@@ -1587,32 +1726,39 @@ export class GameEngine {
           return;
         } else {
           this.ball.y = pitchBottom - r;
-          this.ball.vy = -Math.abs(this.ball.vy) * 0.4;
+          this.ball.vy = -Math.abs(this.ball.vy) * 0.45;
         }
       }
     }
 
     // 2. LEFT ENDLINE (GOAL NET vs KORNER / AUT / WALL BOUNCE)
     if (this.ball.y > goalTop && this.ball.y < goalBottom) {
+      // Cushioned goal mesh absorbs impact & spin realistically
       if (this.ball.x - r < pitchLeft - goalDepth) {
         this.ball.x = pitchLeft - goalDepth + r;
-        this.ball.vx = -this.ball.vx * 0.4;
+        this.ball.vx = -this.ball.vx * 0.28;
+        this.ball.vy *= 0.65;
+        this.ball.spin *= 0.3;
       }
       if (this.ball.x < pitchLeft) {
         if (this.ball.y - r < goalTop) {
           this.ball.y = goalTop + r;
-          this.ball.vy = -this.ball.vy * 0.5;
+          this.ball.vy = -this.ball.vy * 0.35;
+          this.ball.spin *= 0.4;
         }
         if (this.ball.y + r > goalBottom) {
           this.ball.y = goalBottom - r;
-          this.ball.vy = -this.ball.vy * 0.5;
+          this.ball.vy = -this.ball.vy * 0.35;
+          this.ball.spin *= 0.4;
         }
       }
     } else if (!setPiecesEnabled) {
       if (this.ball.x - r < pitchLeft) {
         this.ball.x = pitchLeft + r;
-        this.ball.vx = Math.abs(this.ball.vx) * 0.78;
-        if (Math.abs(this.ball.vx) > 180) soundManager.playBounce();
+        this.ball.vx = Math.abs(this.ball.vx) * WALL_RESTITUTION;
+        this.ball.vy -= this.ball.spin * r * 0.25;
+        this.ball.spin *= -0.65;
+        if (Math.abs(this.ball.vx) > 150) soundManager.playBounce();
       }
     } else if (this.ball.x < pitchLeft - r * 0.35) {
       if (canTriggerOut) {
@@ -1629,7 +1775,7 @@ export class GameEngine {
         return;
       } else {
         this.ball.x = pitchLeft + r;
-        this.ball.vx = Math.abs(this.ball.vx) * 0.4;
+        this.ball.vx = Math.abs(this.ball.vx) * 0.45;
       }
     }
 
@@ -1637,23 +1783,29 @@ export class GameEngine {
     if (this.ball.y > goalTop && this.ball.y < goalBottom) {
       if (this.ball.x + r > pitchRight + goalDepth) {
         this.ball.x = pitchRight + goalDepth - r;
-        this.ball.vx = -this.ball.vx * 0.4;
+        this.ball.vx = -this.ball.vx * 0.28;
+        this.ball.vy *= 0.65;
+        this.ball.spin *= 0.3;
       }
       if (this.ball.x > pitchRight) {
         if (this.ball.y - r < goalTop) {
           this.ball.y = goalTop + r;
-          this.ball.vy = -this.ball.vy * 0.5;
+          this.ball.vy = -this.ball.vy * 0.35;
+          this.ball.spin *= 0.4;
         }
         if (this.ball.y + r > goalBottom) {
           this.ball.y = goalBottom - r;
-          this.ball.vy = -this.ball.vy * 0.5;
+          this.ball.vy = -this.ball.vy * 0.35;
+          this.ball.spin *= 0.4;
         }
       }
     } else if (!setPiecesEnabled) {
       if (this.ball.x + r > pitchRight) {
         this.ball.x = pitchRight - r;
-        this.ball.vx = -Math.abs(this.ball.vx) * 0.78;
-        if (Math.abs(this.ball.vx) > 180) soundManager.playBounce();
+        this.ball.vx = -Math.abs(this.ball.vx) * WALL_RESTITUTION;
+        this.ball.vy += this.ball.spin * r * 0.25;
+        this.ball.spin *= -0.65;
+        if (Math.abs(this.ball.vx) > 150) soundManager.playBounce();
       }
     } else if (this.ball.x > pitchRight + r * 0.35) {
       if (canTriggerOut) {
@@ -1670,7 +1822,7 @@ export class GameEngine {
         return;
       } else {
         this.ball.x = pitchRight - r;
-        this.ball.vx = -Math.abs(this.ball.vx) * 0.4;
+        this.ball.vx = -Math.abs(this.ball.vx) * 0.45;
       }
     }
   }

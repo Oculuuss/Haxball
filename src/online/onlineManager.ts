@@ -47,7 +47,7 @@ export class OnlineManager {
     isSuper: boolean;
   }) => void;
   public onSyncState?: (data: {
-    ball: { x: number; y: number; vx: number; vy: number; isSuperShot?: boolean };
+    ball: { x: number; y: number; vx: number; vy: number; spin?: number; isSuperShot?: boolean };
     players?: SyncPlayerSnapshot[];
     scoreRed: number;
     scoreBlue: number;

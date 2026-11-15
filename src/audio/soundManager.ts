@@ -1,9 +1,22 @@
+const PL_GOAL_AUDIO_SRC =
+  '/assets/aistudio/24_25_________New_PL_Scoreboard_Animation____nVVCs1YA2Rk___b066711d.m4a';
+
 class SoundManager {
   private ctx: AudioContext | null = null;
   private isMuted: boolean = false;
+  private goalAudio: HTMLAudioElement | null = null;
+  private goalFadeTimer: number | null = null;
+  private goalFadeInterval: number | null = null;
+  private lastGoalPlayedAt: number = 0;
 
   constructor() {
     // AudioContext will be initialized on first user interaction
+    if (typeof window !== 'undefined') {
+      const audio = new Audio(PL_GOAL_AUDIO_SRC);
+      audio.preload = 'auto';
+      audio.volume = 0.8;
+      this.goalAudio = audio;
+    }
   }
 
   private initContext() {
@@ -18,8 +31,27 @@ class SoundManager {
     }
   }
 
+  public stopGoalTheme() {
+    if (this.goalFadeTimer !== null) {
+      window.clearTimeout(this.goalFadeTimer);
+      this.goalFadeTimer = null;
+    }
+    if (this.goalFadeInterval !== null) {
+      window.clearInterval(this.goalFadeInterval);
+      this.goalFadeInterval = null;
+    }
+    if (this.goalAudio) {
+      this.goalAudio.pause();
+      this.goalAudio.currentTime = 0;
+      this.goalAudio.volume = 0.8;
+    }
+  }
+
   public setMuted(muted: boolean) {
     this.isMuted = muted;
+    if (muted) {
+      this.stopGoalTheme();
+    }
   }
 
   public getMuted(): boolean {
@@ -28,6 +60,9 @@ class SoundManager {
 
   public toggleMute(): boolean {
     this.isMuted = !this.isMuted;
+    if (this.isMuted) {
+      this.stopGoalTheme();
+    }
     return this.isMuted;
   }
 
@@ -214,74 +249,127 @@ class SoundManager {
     }
   }
 
-  // Goal celebration horn & crowd roar
+  // Premier League 2026/27 Goal Celebration Theme + Whistle & Crowd Roar
   public playGoal() {
     if (this.isMuted) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastGoalPlayedAt < 350) {
+      return;
+    }
+    this.lastGoalPlayedAt = now;
+
     this.initContext();
+
+    // Play uploaded Premier League 2026/27 Goal Animation theme audio
+    let playingAudioTrack = false;
+    if (this.goalAudio) {
+      try {
+        this.stopGoalTheme();
+        this.goalAudio.volume = 0.85;
+        this.goalAudio.currentTime = 0;
+        const playPromise = this.goalAudio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            // Fallback horn only if audio file playback was blocked
+            this.playFallbackGoalFanfare();
+          });
+        }
+        playingAudioTrack = true;
+
+        // Smooth broadcast fade-out after 4.2s so it blends smoothly back into gameplay
+        this.goalFadeTimer = window.setTimeout(() => {
+          if (!this.goalAudio) return;
+          this.goalFadeInterval = window.setInterval(() => {
+            if (!this.goalAudio) {
+              this.stopGoalTheme();
+              return;
+            }
+            const nextVol = Math.max(0, this.goalAudio.volume - 0.08);
+            this.goalAudio.volume = nextVol;
+            if (nextVol <= 0.02) {
+              this.stopGoalTheme();
+            }
+          }, 70);
+        }, 4200);
+      } catch {
+        playingAudioTrack = false;
+      }
+    }
+
     if (!this.ctx) return;
 
     try {
       const t = this.ctx.currentTime;
 
-      // Double whistle
+      // Crisp referee goal whistle
       this.playWhistle(false);
-      setTimeout(() => this.playWhistle(true), 250);
 
-      // Stadium Horn (dual chord fanfare)
-      const notes = [220, 277.18, 329.63, 440]; // A major
-      notes.forEach((freq) => {
-        if (!this.ctx) return;
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(freq, t + 0.2);
+      if (!playingAudioTrack) {
+        this.playFallbackGoalFanfare();
+      }
 
-        gain.gain.setValueAtTime(0.001, t + 0.2);
-        gain.gain.linearRampToValueAtTime(0.08, t + 0.35);
-        gain.gain.setValueAtTime(0.08, t + 1.2);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 1.8);
-
-        const filter = this.ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(1400, t + 0.2);
-
-        osc.connect(filter);
-        filter.connect(gain);
-        gain.connect(this.ctx.destination);
-
-        osc.start(t + 0.2);
-        osc.stop(t + 1.9);
-      });
-
-      // Crowd noise simulation using filtered noise burst
-      const bufferSize = this.ctx.sampleRate * 2.0;
+      // Layered stadium crowd roar under the Premier League stinger
+      const bufferSize = Math.floor(this.ctx.sampleRate * 2.2);
       const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
       const data = buffer.getChannelData(0);
       let lastVal = 0;
       for (let i = 0; i < bufferSize; i++) {
-        // Brown noise
         const white = Math.random() * 2 - 1;
         lastVal = (lastVal + 0.02 * white) / 1.02;
-        data[i] = lastVal * 2.5;
+        data[i] = lastVal * 2.4;
       }
 
       const crowd = this.ctx.createBufferSource();
       crowd.buffer = buffer;
       const crowdFilter = this.ctx.createBiquadFilter();
       crowdFilter.type = 'bandpass';
-      crowdFilter.frequency.setValueAtTime(600, t + 0.1);
-      crowdFilter.Q.value = 1.2;
+      crowdFilter.frequency.setValueAtTime(580, t + 0.08);
+      crowdFilter.Q.value = 1.1;
 
       const crowdGain = this.ctx.createGain();
-      crowdGain.gain.setValueAtTime(0.001, t + 0.1);
-      crowdGain.gain.linearRampToValueAtTime(0.22, t + 0.5);
-      crowdGain.gain.exponentialRampToValueAtTime(0.001, t + 2.0);
+      crowdGain.gain.setValueAtTime(0.001, t + 0.08);
+      crowdGain.gain.linearRampToValueAtTime(0.14, t + 0.45);
+      crowdGain.gain.exponentialRampToValueAtTime(0.001, t + 2.2);
 
       crowd.connect(crowdFilter);
       crowdFilter.connect(crowdGain);
       crowdGain.connect(this.ctx.destination);
 
-      crowd.start(t + 0.1);
+      crowd.start(t + 0.08);
+    } catch {
+      // Ignore
+    }
+  }
+
+  private playFallbackGoalFanfare() {
+    if (!this.ctx || this.isMuted) return;
+    try {
+      const t = this.ctx.currentTime;
+      const notes = [220, 277.18, 329.63, 440];
+      notes.forEach((freq) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, t + 0.15);
+
+        gain.gain.setValueAtTime(0.001, t + 0.15);
+        gain.gain.linearRampToValueAtTime(0.08, t + 0.3);
+        gain.gain.setValueAtTime(0.08, t + 1.1);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 1.7);
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1400, t + 0.15);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc.start(t + 0.15);
+        osc.stop(t + 1.8);
+      });
     } catch {
       // Ignore
     }

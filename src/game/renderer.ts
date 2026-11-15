@@ -1043,29 +1043,53 @@ export class GameRenderer {
     const ctx = this.ctx;
     const r = ball.radius;
 
-    // Draw speed trail if exists
-    for (const trail of ball.speedTrail) {
+    // Draw speed & falso/spin trail if exists
+    for (let i = 0; i < ball.speedTrail.length; i++) {
+      const trail = ball.speedTrail[i];
+      const decay = 1 - i / Math.max(1, ball.speedTrail.length);
       if (trail.isSuper) {
         // Blazing fiery super shot trail
-        ctx.fillStyle = `rgba(245, 158, 11, ${trail.alpha * 0.7})`;
+        ctx.fillStyle = `rgba(245, 158, 11, ${trail.alpha * 0.7 * decay})`;
         ctx.beginPath();
-        ctx.arc(trail.x, trail.y, r * 1.25, 0, Math.PI * 2);
+        ctx.arc(trail.x, trail.y, r * (1.25 * (0.65 + 0.35 * decay)), 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = `rgba(239, 68, 68, ${trail.alpha * 0.5})`;
+        ctx.fillStyle = `rgba(239, 68, 68, ${trail.alpha * 0.5 * decay})`;
         ctx.beginPath();
-        ctx.arc(trail.x, trail.y, r * 0.95, 0, Math.PI * 2);
+        ctx.arc(trail.x, trail.y, r * (0.95 * (0.65 + 0.35 * decay)), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (trail.spin && Math.abs(trail.spin) > 4.5) {
+        // Aerodynamic curve / falso ribbon trail
+        const intensity = Math.min(1, Math.abs(trail.spin) / 14);
+        ctx.fillStyle = `rgba(56, 189, 248, ${trail.alpha * 0.48 * decay * intensity})`;
+        ctx.beginPath();
+        ctx.arc(trail.x, trail.y, r * (0.55 + 0.4 * decay), 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = `rgba(255, 255, 255, ${trail.alpha * 0.4})`;
+        ctx.fillStyle = `rgba(255, 255, 255, ${trail.alpha * 0.38 * decay})`;
         ctx.beginPath();
-        ctx.arc(trail.x, trail.y, r * 0.85, 0, Math.PI * 2);
+        ctx.arc(trail.x, trail.y, r * 0.85 * (0.6 + 0.4 * decay), 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
     ctx.save();
     ctx.translate(ball.x, ball.y);
+
+    // Subtle aerodynamic spin swirl arc outside the spinning ball (before ball rotation)
+    if (Math.abs(ball.spin) > 4.5 && !ball.isSuperShot) {
+      const spinRatio = Math.min(1, (Math.abs(ball.spin) - 4.5) / 12);
+      const swirlAngle = (Date.now() / 65) * Math.sign(ball.spin);
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 + spinRatio * 0.45})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 3.5, swirlAngle, swirlAngle + Math.PI * 0.85);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 3.5, swirlAngle + Math.PI, swirlAngle + Math.PI * 1.85);
+      ctx.stroke();
+    }
+
     ctx.rotate(ball.rotation);
 
     // Super Shot flaming aura around ball

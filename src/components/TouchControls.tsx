@@ -10,9 +10,10 @@ interface TouchControlsProps {
 }
 
 type ControlType = 'joystick' | 'dpad';
+type DirectionKey = 'up' | 'down' | 'left' | 'right';
 
 // ----------------------------------------------------
-// VIRTUAL JOYSTICK COMPONENT
+// VIRTUAL JOYSTICK COMPONENT (Pointer-ID Isolated)
 // ----------------------------------------------------
 interface VirtualJoystickProps {
   team: TeamId;
@@ -25,13 +26,11 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ team, engine, label }
   const [knobPos, setKnobPos] = useState({ x: 0, y: 0 });
   const [isActive, setIsActive] = useState(false);
 
-  // Store pointer or touch ID to isolate from other fingers
+  // Strictly track the single pointer controlling this joystick so another finger tapping Shoot NEVER resets it
   const activePointerIdRef = useRef<number | null>(null);
-  const activeTouchIdRef = useRef<number | null>(null);
 
   const resetJoystick = useCallback(() => {
     activePointerIdRef.current = null;
-    activeTouchIdRef.current = null;
     setIsActive(false);
     setKnobPos({ x: 0, y: 0 });
     if (team === 'red') {
@@ -53,7 +52,7 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ team, engine, label }
       const rawDx = clientX - centerX;
       const rawDy = clientY - centerY;
       const dist = Math.hypot(rawDx, rawDy);
-      const maxR = rect.width * 0.44; // Max knob displacement
+      const maxR = rect.width * 0.44;
 
       if (dist < 4) {
         setKnobPos({ x: 0, y: 0 });
@@ -67,40 +66,38 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ team, engine, label }
         return;
       }
 
-      // Normalized direction
       const nx = rawDx / dist;
       const ny = rawDy / dist;
 
-      // Clamped visual knob
       const clampedDist = Math.min(dist, maxR);
-      const knobX = nx * clampedDist;
-      const knobY = ny * clampedDist;
-      setKnobPos({ x: knobX, y: knobY });
+      setKnobPos({ x: nx * clampedDist, y: ny * clampedDist });
 
-      // Power factor (0 to 1)
       const power = Math.min(1, dist / maxR);
-      const outputX = nx * power;
-      const outputY = ny * power;
+      const outputX = Math.max(-1, Math.min(1, nx * power));
+      const outputY = Math.max(-1, Math.min(1, ny * power));
 
       if (team === 'red') {
-        engine.touchRed.x = Math.max(-1, Math.min(1, outputX));
-        engine.touchRed.y = Math.max(-1, Math.min(1, outputY));
+        engine.touchRed.x = outputX;
+        engine.touchRed.y = outputY;
       } else {
-        engine.touchBlue.x = Math.max(-1, Math.min(1, outputX));
-        engine.touchBlue.y = Math.max(-1, Math.min(1, outputY));
+        engine.touchBlue.x = outputX;
+        engine.touchBlue.y = outputY;
       }
     },
     [team, engine]
   );
 
-  // Pointer Events (Modern W3C standard with Pointer Capture)
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    // Ignore additional fingers landing inside the joystick while one finger already holds it
+    if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+      return;
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore if pointer capture not supported
+      // Ignore if pointer capture is unavailable
     }
     activePointerIdRef.current = e.pointerId;
     setIsActive(true);
@@ -114,113 +111,47 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ team, engine, label }
     updateCoordinates(e.clientX, e.clientY);
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activePointerIdRef.current === null || e.pointerId === activePointerIdRef.current) {
-      e.preventDefault();
-      e.stopPropagation();
-      try {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // Ignore
-      }
-      resetJoystick();
-    }
-  };
-
-  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerIdRef.current === null || e.pointerId !== activePointerIdRef.current) return;
     e.preventDefault();
     e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
     resetJoystick();
   };
 
-  // Touch Events Fallback
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.changedTouches.length > 0) {
-      const touch = e.changedTouches[0];
-      activeTouchIdRef.current = touch.identifier;
-      setIsActive(true);
-      updateCoordinates(touch.clientX, touch.clientY);
-    }
-  };
-
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (activeTouchIdRef.current === null) return;
-    for (let i = 0; i < e.touches.length; i++) {
-      if (e.touches[i].identifier === activeTouchIdRef.current) {
-        updateCoordinates(e.touches[i].clientX, e.touches[i].clientY);
-        return;
-      }
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (activeTouchIdRef.current !== null) {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === activeTouchIdRef.current) {
-          resetJoystick();
-          return;
-        }
-      }
-    }
-    if (e.touches.length === 0) {
-      resetJoystick();
-    }
-  };
-
-  const handleTouchCancel = (e: React.TouchEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    resetJoystick();
-  };
-
-  // Global window listeners when active: guarantees release if finger lifts outside
+  // Pointer-ID-filtered global fallback in case pointerup fires outside element
   useEffect(() => {
     if (!isActive) return;
 
-    const onGlobalPointerUp = () => resetJoystick();
-    const onGlobalTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length === 0) {
+    const onGlobalPointerEnd = (e: PointerEvent) => {
+      if (activePointerIdRef.current !== null && e.pointerId === activePointerIdRef.current) {
         resetJoystick();
       }
     };
-    const onGlobalTouchCancel = () => resetJoystick();
 
-    window.addEventListener('pointerup', onGlobalPointerUp);
-    window.addEventListener('pointercancel', onGlobalPointerUp);
-    window.addEventListener('mouseup', onGlobalPointerUp);
-    window.addEventListener('touchend', onGlobalTouchEnd);
-    window.addEventListener('touchcancel', onGlobalTouchCancel);
+    window.addEventListener('pointerup', onGlobalPointerEnd);
+    window.addEventListener('pointercancel', onGlobalPointerEnd);
 
     return () => {
-      window.removeEventListener('pointerup', onGlobalPointerUp);
-      window.removeEventListener('pointercancel', onGlobalPointerUp);
-      window.removeEventListener('mouseup', onGlobalPointerUp);
-      window.removeEventListener('touchend', onGlobalTouchEnd);
-      window.removeEventListener('touchcancel', onGlobalTouchCancel);
+      window.removeEventListener('pointerup', onGlobalPointerEnd);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd);
     };
   }, [isActive, resetJoystick]);
-
-  const isRed = team === 'red';
 
   return (
     <div
       ref={baseRef}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchCancel}
+      onPointerUp={handlePointerUpOrCancel}
+      onPointerCancel={handlePointerUpOrCancel}
+      onContextMenu={(e) => e.preventDefault()}
       className={`w-28 h-28 sm:w-32 sm:h-32 rounded-full relative touch-none select-none flex items-center justify-center transition-colors bg-[#0a0a0a]/85 border ${
         isActive ? 'border-zinc-400' : 'border-zinc-800'
       }`}
@@ -239,11 +170,9 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ team, engine, label }
 
       {/* Floating movable joystick knob */}
       <div
-        className={`w-12 h-12 rounded-full absolute pointer-events-none shadow-lg flex items-center justify-center border ${
-          isRed
-            ? 'bg-[#1a1a1a] border-zinc-500 text-white'
-            : 'bg-[#1a1a1a] border-zinc-500 text-white'
-        } ${isActive ? 'scale-105 bg-white text-[#0a0a0a] border-white' : 'transition-transform duration-100 ease-out'}`}
+        className={`w-12 h-12 rounded-full absolute pointer-events-none shadow-lg flex items-center justify-center border bg-[#1a1a1a] border-zinc-500 text-white ${
+          isActive ? 'scale-105 bg-white text-[#0a0a0a] border-white' : 'transition-transform duration-100 ease-out'
+        }`}
         style={{
           transform: `translate3d(${knobPos.x}px, ${knobPos.y}px, 0)`,
         }}
@@ -255,7 +184,7 @@ const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ team, engine, label }
 };
 
 // ----------------------------------------------------
-// D-PAD COMPONENT (ARCADE DIRECTION BUTTONS)
+// D-PAD COMPONENT (Pointer-ID Isolated)
 // ----------------------------------------------------
 interface DPadProps {
   team: TeamId;
@@ -263,20 +192,24 @@ interface DPadProps {
 }
 
 const DPad: React.FC<DPadProps> = ({ team, engine }) => {
-  const activeDirectionsRef = useRef<{ up: boolean; down: boolean; left: boolean; right: boolean }>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-  });
+  // Map of pointerId -> held direction so releasing Shoot never cancels D-Pad
+  const activePointersRef = useRef<Map<number, DirectionKey>>(new Map());
 
   const syncDPad = useCallback(() => {
-    let dx = 0;
-    let dy = 0;
-    if (activeDirectionsRef.current.up) dy -= 1;
-    if (activeDirectionsRef.current.down) dy += 1;
-    if (activeDirectionsRef.current.left) dx -= 1;
-    if (activeDirectionsRef.current.right) dx += 1;
+    let up = false;
+    let down = false;
+    let left = false;
+    let right = false;
+
+    activePointersRef.current.forEach((dir) => {
+      if (dir === 'up') up = true;
+      if (dir === 'down') down = true;
+      if (dir === 'left') left = true;
+      if (dir === 'right') right = true;
+    });
+
+    const dx = (right ? 1 : 0) - (left ? 1 : 0);
+    const dy = (down ? 1 : 0) - (up ? 1 : 0);
 
     if (team === 'red') {
       engine.touchRed.x = dx;
@@ -287,80 +220,80 @@ const DPad: React.FC<DPadProps> = ({ team, engine }) => {
     }
   }, [team, engine]);
 
-  const setDir = (dir: 'up' | 'down' | 'left' | 'right', val: boolean) => {
-    activeDirectionsRef.current[dir] = val;
-    syncDPad();
-  };
-
-  const resetAll = useCallback(() => {
-    activeDirectionsRef.current = { up: false, down: false, left: false, right: false };
-    syncDPad();
-  }, [syncDPad]);
-
   useEffect(() => {
-    const onGlobalRelease = () => resetAll();
-    window.addEventListener('mouseup', onGlobalRelease);
-    window.addEventListener('pointerup', onGlobalRelease);
-    window.addEventListener('touchend', onGlobalRelease);
-    window.addEventListener('touchcancel', onGlobalRelease);
-    return () => {
-      window.removeEventListener('mouseup', onGlobalRelease);
-      window.removeEventListener('pointerup', onGlobalRelease);
-      window.removeEventListener('touchend', onGlobalRelease);
-      window.removeEventListener('touchcancel', onGlobalRelease);
+    const onGlobalPointerEnd = (e: PointerEvent) => {
+      if (activePointersRef.current.has(e.pointerId)) {
+        activePointersRef.current.delete(e.pointerId);
+        syncDPad();
+      }
     };
-  }, [resetAll]);
+
+    window.addEventListener('pointerup', onGlobalPointerEnd);
+    window.addEventListener('pointercancel', onGlobalPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalPointerEnd);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd);
+    };
+  }, [syncDPad]);
 
   const baseBtnClass =
     'w-9 h-9 sm:w-10 sm:h-10 rounded-md flex items-center justify-center font-medium text-white select-none touch-none active:scale-90 transition-all border bg-[#111111] border-zinc-800 active:bg-white active:text-[#0a0a0a]';
 
-  const makeHandlers = (dir: 'up' | 'down' | 'left' | 'right') => ({
-    onPointerDown: (e: React.PointerEvent) => {
+  const makeHandlers = (dir: DirectionKey) => ({
+    type: 'button' as const,
+    tabIndex: -1,
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
-      setDir(dir, true);
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+      activePointersRef.current.set(e.pointerId, dir);
+      syncDPad();
     },
-    onPointerUp: (e: React.PointerEvent) => {
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
-      setDir(dir, false);
+      e.stopPropagation();
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+      if (activePointersRef.current.has(e.pointerId)) {
+        activePointersRef.current.delete(e.pointerId);
+        syncDPad();
+      }
     },
-    onPointerLeave: () => setDir(dir, false),
-    onPointerCancel: () => setDir(dir, false),
-    onTouchStart: (e: React.TouchEvent) => {
-      e.preventDefault();
-      setDir(dir, true);
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (activePointersRef.current.has(e.pointerId)) {
+        activePointersRef.current.delete(e.pointerId);
+        syncDPad();
+      }
     },
-    onTouchEnd: (e: React.TouchEvent) => {
-      e.preventDefault();
-      setDir(dir, false);
-    },
-    onTouchCancel: () => setDir(dir, false),
-    onMouseDown: (e: React.MouseEvent) => {
-      e.preventDefault();
-      setDir(dir, true);
-    },
-    onMouseUp: () => setDir(dir, false),
-    onMouseLeave: () => setDir(dir, false),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
 
   return (
-    <div className="w-28 h-28 sm:w-32 sm:h-32 relative flex items-center justify-center bg-[#0a0a0a]/85 rounded-full border border-zinc-800 p-1">
-      {/* UP */}
+    <div
+      className="w-28 h-28 sm:w-32 sm:h-32 relative flex items-center justify-center bg-[#0a0a0a]/85 rounded-full border border-zinc-800 p-1 touch-none select-none"
+      style={{ touchAction: 'none' }}
+    >
       <button {...makeHandlers('up')} className={`absolute top-1 ${baseBtnClass}`}>
         <ChevronUp size={18} />
       </button>
-      {/* DOWN */}
       <button {...makeHandlers('down')} className={`absolute bottom-1 ${baseBtnClass}`}>
         <ChevronDown size={18} />
       </button>
-      {/* LEFT */}
       <button {...makeHandlers('left')} className={`absolute left-1 ${baseBtnClass}`}>
         <ChevronLeft size={18} />
       </button>
-      {/* RIGHT */}
       <button {...makeHandlers('right')} className={`absolute right-1 ${baseBtnClass}`}>
         <ChevronRight size={18} />
       </button>
-      {/* Center badge */}
       <div className="w-5 h-5 rounded-full bg-white/5 flex items-center justify-center pointer-events-none">
         <div className="w-1.5 h-1.5 rounded-full bg-white/30" />
       </div>
@@ -369,98 +302,100 @@ const DPad: React.FC<DPadProps> = ({ team, engine }) => {
 };
 
 // ----------------------------------------------------
-// KICK BUTTON COMPONENT (WITH 3-TAP SUPER SHOT)
+// KICK BUTTON COMPONENT (Pointer-ID Isolated + 3-Tap Super Shot)
 // ----------------------------------------------------
 interface KickButtonProps {
   team: TeamId;
   engine: GameEngine;
   keyLabel: string;
+  large?: boolean;
 }
 
-const KickButton: React.FC<KickButtonProps> = ({ team, engine, keyLabel }) => {
+const KickButton: React.FC<KickButtonProps> = ({ team, engine, keyLabel, large = false }) => {
   const [isPressed, setIsPressed] = useState(false);
-  const activePointerIdRef = useRef<number | null>(null);
+  const activePointerIdsRef = useRef<Set<number>>(new Set());
 
-  const startKick = useCallback(
-    (e: React.SyntheticEvent) => {
-      e.preventDefault();
-      setIsPressed(true);
-      engine.triggerTouchKick(team);
+  const releasePointer = useCallback(
+    (pointerId: number) => {
+      if (!activePointerIdsRef.current.has(pointerId)) return;
+      activePointerIdsRef.current.delete(pointerId);
+      if (activePointerIdsRef.current.size === 0) {
+        setIsPressed(false);
+        engine.releaseTouchKick(team);
+      }
     },
     [team, engine]
   );
 
-  const endKick = useCallback(
-    (e?: React.SyntheticEvent) => {
-      if (e) e.preventDefault();
-      setIsPressed(false);
-      activePointerIdRef.current = null;
-      engine.releaseTouchKick(team);
-    },
-    [team, engine]
-  );
-
-  // Global listeners to prevent any stuck kick button
+  // Pointer-ID-filtered global listener prevents stuck kick without disturbing joystick finger
   useEffect(() => {
     if (!isPressed) return;
 
-    const onGlobalUp = () => endKick();
-    window.addEventListener('pointerup', onGlobalUp);
-    window.addEventListener('pointercancel', onGlobalUp);
-    window.addEventListener('mouseup', onGlobalUp);
-    window.addEventListener('touchend', onGlobalUp);
-    window.addEventListener('touchcancel', onGlobalUp);
+    const onGlobalPointerEnd = (e: PointerEvent) => {
+      releasePointer(e.pointerId);
+    };
+
+    window.addEventListener('pointerup', onGlobalPointerEnd);
+    window.addEventListener('pointercancel', onGlobalPointerEnd);
 
     return () => {
-      window.removeEventListener('pointerup', onGlobalUp);
-      window.removeEventListener('pointercancel', onGlobalUp);
-      window.removeEventListener('mouseup', onGlobalUp);
-      window.removeEventListener('touchend', onGlobalUp);
-      window.removeEventListener('touchcancel', onGlobalUp);
+      window.removeEventListener('pointerup', onGlobalPointerEnd);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd);
     };
-  }, [isPressed, endKick]);
+  }, [isPressed, releasePointer]);
 
   return (
     <button
+      type="button"
+      tabIndex={-1}
       onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
-          activePointerIdRef.current = e.pointerId;
         } catch {
-          // ignore
+          // Ignore
         }
-        startKick(e);
+        activePointerIdsRef.current.add(e.pointerId);
+        setIsPressed(true);
+        engine.triggerTouchKick(team);
       }}
       onPointerUp={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
         try {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
           }
         } catch {
-          // ignore
+          // Ignore
         }
-        endKick(e);
+        releasePointer(e.pointerId);
       }}
-      onPointerLeave={endKick}
-      onPointerCancel={endKick}
-      onTouchStart={startKick}
-      onTouchEnd={endKick}
-      onTouchCancel={endKick}
-      onMouseDown={startKick}
-      onMouseUp={endKick}
-      onMouseLeave={endKick}
+      onPointerCancel={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        releasePointer(e.pointerId);
+      }}
+      onContextMenu={(e) => e.preventDefault()}
       style={{ touchAction: 'none' }}
-      className={`w-18 h-18 sm:w-20 sm:h-20 rounded-xl select-none touch-none flex flex-col items-center justify-center border transition-transform shadow-lg ${
+      className={`${
+        large ? 'w-20 h-20 sm:w-24 sm:h-24 rounded-2xl' : 'w-16 h-16 sm:w-20 sm:h-20 rounded-xl'
+      } select-none touch-none flex flex-col items-center justify-center border transition-transform shadow-lg ${
         isPressed
           ? 'scale-95 bg-white text-[#0a0a0a] border-white'
           : 'bg-[#111111]/95 text-white border-zinc-700 hover:bg-zinc-900'
       }`}
     >
-      <div className="flex items-center gap-1">
-        <Zap size={13} />
-        <span className="font-medium text-sm tracking-tight">ŞUT</span>
+      <div className="flex items-center gap-1 pointer-events-none">
+        <Zap size={large ? 16 : 13} />
+        <span className={`font-semibold tracking-tight ${large ? 'text-base' : 'text-sm'}`}>ŞUT</span>
       </div>
-      <span className={`text-[9px] font-mono uppercase mt-0.5 ${isPressed ? 'text-[#0a0a0a]/70' : 'text-[#888888]'}`}>
+      <span
+        className={`text-[9px] font-mono uppercase mt-0.5 pointer-events-none ${
+          isPressed ? 'text-[#0a0a0a]/70' : 'text-[#888888]'
+        }`}
+      >
         {keyLabel}
       </span>
     </button>
@@ -475,19 +410,58 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engine, isRedAi, i
 
   if (!engine) return null;
 
+  const isSoloRed = !isRedAi && isBlueAi;
+  const isSoloBlue = isRedAi && !isBlueAi;
+  const isSingleTouchPlayer = isSoloRed || isSoloBlue;
+  const soloTeam: TeamId = isSoloBlue ? 'blue' : 'red';
+
+  // Single-player / Online room: Joystick strictly on Bottom-Left, ŞUT button strictly on Bottom-Right
+  if (isSingleTouchPlayer) {
+    return (
+      <div className="absolute inset-x-0 bottom-4 px-4 sm:px-8 z-20 pointer-events-none flex justify-between items-end select-none">
+        {/* Movement pad on bottom-left */}
+        <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+          {controlType === 'joystick' ? (
+            <VirtualJoystick team={soloTeam} engine={engine} label="YÖN" />
+          ) : (
+            <DPad team={soloTeam} engine={engine} />
+          )}
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setControlType((prev) => (prev === 'joystick' ? 'dpad' : 'joystick'))}
+            className="px-2.5 py-1 rounded-md bg-[#111111]/90 text-[10px] font-mono text-[#888888] hover:text-white border border-zinc-800 flex items-center gap-1 transition-colors"
+          >
+            {controlType === 'joystick' ? <Disc3 size={11} /> : <Gamepad2 size={11} />}
+            <span>{controlType === 'joystick' ? 'Joystick' : 'D-Pad'}</span>
+          </button>
+        </div>
+
+        {/* Shoot button placed on the far right side */}
+        <div className="pointer-events-auto pb-5 pr-1 sm:pr-2">
+          <KickButton team={soloTeam} engine={engine} keyLabel="Boşluk" large />
+        </div>
+      </div>
+    );
+  }
+
+  // Local 2-player touch mode: generous separation between joystick and kick button on both sides
   return (
-    <div className="absolute inset-x-0 bottom-2 px-3 sm:px-6 z-20 pointer-events-none flex justify-between items-end select-none">
+    <div className="absolute inset-x-0 bottom-3 px-3 sm:px-6 z-20 pointer-events-none flex justify-between items-end select-none">
       {/* RED PLAYER CONTROLS (Left side) */}
       {!isRedAi ? (
-        <div className="pointer-events-auto flex items-end gap-2.5 sm:gap-4">
+        <div className="pointer-events-auto flex items-end gap-6 sm:gap-10">
           <div className="flex flex-col items-center gap-1.5">
             {controlType === 'joystick' ? (
-              <VirtualJoystick team="red" engine={engine} label="LIV" />
+              <VirtualJoystick team="red" engine={engine} label="EV" />
             ) : (
               <DPad team="red" engine={engine} />
             )}
             <button
               type="button"
+              tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setControlType((prev) => (prev === 'joystick' ? 'dpad' : 'joystick'))}
               className="px-2.5 py-1 rounded-md bg-[#111111]/90 text-[10px] font-mono text-[#888888] hover:text-white border border-zinc-800 flex items-center gap-1 transition-colors"
             >
@@ -496,7 +470,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engine, isRedAi, i
             </button>
           </div>
 
-          <KickButton team="red" engine={engine} keyLabel="Boşluk" />
+          <div className="pb-4">
+            <KickButton team="red" engine={engine} keyLabel="Boşluk" />
+          </div>
         </div>
       ) : (
         <div />
@@ -504,17 +480,21 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ engine, isRedAi, i
 
       {/* BLUE PLAYER CONTROLS (Right side) */}
       {!isBlueAi && (
-        <div className="pointer-events-auto flex items-end gap-2.5 sm:gap-4">
-          <KickButton team="blue" engine={engine} keyLabel="P Tuşu" />
+        <div className="pointer-events-auto flex items-end gap-6 sm:gap-10">
+          <div className="pb-4">
+            <KickButton team="blue" engine={engine} keyLabel="P Tuşu" />
+          </div>
 
           <div className="flex flex-col items-center gap-1.5">
             {controlType === 'joystick' ? (
-              <VirtualJoystick team="blue" engine={engine} label="IPS" />
+              <VirtualJoystick team="blue" engine={engine} label="DEP" />
             ) : (
               <DPad team="blue" engine={engine} />
             )}
             <button
               type="button"
+              tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setControlType((prev) => (prev === 'joystick' ? 'dpad' : 'joystick'))}
               className="px-2.5 py-1 rounded-md bg-[#111111]/90 text-[10px] font-mono text-[#888888] hover:text-white border border-zinc-800 flex items-center gap-1 transition-colors"
             >

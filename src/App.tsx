@@ -10,10 +10,9 @@ import { PauseModal } from './components/PauseModal';
 import { GameOverModal } from './components/GameOverModal';
 import { ReplayPlayer } from './components/ReplayPlayer';
 import { TouchControls } from './components/TouchControls';
-import { SpeedSliderNav } from './components/SpeedSliderNav';
 import { CameraMode, CLUBS, GameState, GoalReplay, MatchSettings, MatchStats, PitchColor, PlayerSpeedMultiplier, SetPieceState, StadiumType, TeamId } from './types/game';
 import { onlineManager, OnlineRoomState } from './online/onlineManager';
-import { Smartphone, Monitor, Zap, Camera, Maximize2 } from 'lucide-react';
+import { Zap } from 'lucide-react';
 
 const DEFAULT_SETTINGS: MatchSettings = {
   durationSeconds: 120, // 2 minutes default
@@ -180,6 +179,7 @@ export default function App() {
         eng.ball.y = data.ball.y;
         eng.ball.vx = data.ball.vx;
         eng.ball.vy = data.ball.vy;
+        eng.ball.spin = data.ball.spin || 0;
         eng.ball.isSuperShot = !!data.ball.isSuperShot;
 
         if (Array.isArray(data.players)) {
@@ -288,7 +288,7 @@ export default function App() {
             syncThrottleCounter++;
             if (syncThrottleCounter % 2 === 0) {
               onlineManager.sendSyncState({
-                ball: { x: engine.ball.x, y: engine.ball.y, vx: engine.ball.vx, vy: engine.ball.vy, isSuperShot: engine.ball.isSuperShot },
+                ball: { x: engine.ball.x, y: engine.ball.y, vx: engine.ball.vx, vy: engine.ball.vy, spin: engine.ball.spin, isSuperShot: engine.ball.isSuperShot },
                 players: engine.getActivePlayers().map((p) => ({
                   onlineId: p.onlineId,
                   x: p.x,
@@ -423,11 +423,6 @@ export default function App() {
     }
   }, []);
 
-  const handleTogglePitchColor = useCallback(() => {
-    const nextColor: PitchColor = pitchColor === 'green' ? 'black' : 'green';
-    handleChangePitchColor(nextColor);
-  }, [pitchColor, handleChangePitchColor]);
-
   const handleTogglePause = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (!engineRef.current || engineRef.current.settings.mode === 'online_room') return;
@@ -451,6 +446,7 @@ export default function App() {
 
   const handleRestart = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    soundManager.stopGoalTheme();
     if (!engineRef.current) return;
     lastTimeRef.current = 0;
     engineRef.current.startMatch();
@@ -469,6 +465,7 @@ export default function App() {
   }, [onlineRoomState.isHost]);
 
   const handleHome = useCallback(() => {
+    soundManager.stopGoalTheme();
     if (settings.mode === 'online_room') {
       onlineManager.leaveRoom();
     }
@@ -649,83 +646,6 @@ export default function App() {
           />
         )}
 
-      {/* BOTTOM HUD CONTROLS (Speed Slider, Camera, Stadium & Touch Controls) */}
-      {gameState !== 'replay' && (
-        <div className="absolute bottom-3 right-3 z-20 pointer-events-auto flex items-center gap-1.5">
-          {/* Live Character Speed Slider Nav */}
-          {(gameState === 'playing' || gameState === 'countdown' || gameState === 'paused') &&
-            (!isOnline || onlineRoomState.isHost) && (
-              <SpeedSliderNav
-                value={settings.playerSpeedMultiplier || 1}
-                onChange={handleChangeSpeed}
-                variant="hud"
-                blurOnInteract
-              />
-            )}
-
-          {/* Quick Pitch Turf Switcher (Yeşil / Siyah) */}
-          <button
-            type="button"
-            tabIndex={-1}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleTogglePitchColor}
-            className="flex items-center gap-1.5 px-3 h-8 rounded-md bg-[#111111]/90 hover:bg-zinc-900 text-[#888888] hover:text-white text-xs font-medium border border-zinc-800 hover:border-zinc-700 backdrop-blur-sm transition-colors whitespace-nowrap"
-            title="Saha Çimi Rengini Değiştir (Yeşil / Siyah)"
-          >
-            <span
-              className={`w-2.5 h-2.5 rounded-sm border border-white/40 shrink-0 ${
-                pitchColor === 'green' ? 'bg-[#247d40]' : 'bg-[#161920]'
-              }`}
-            />
-            <span className="hidden sm:inline">{pitchColor === 'green' ? 'Çim: Yeşil' : 'Çim: Siyah'}</span>
-          </button>
-
-          {/* Quick Stadium Switcher */}
-          <button
-            type="button"
-            tabIndex={-1}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleToggleStadium}
-            className="hidden sm:flex items-center gap-1.5 px-3 h-8 rounded-md bg-[#111111]/90 hover:bg-zinc-900 text-[#888888] hover:text-white text-xs font-medium border border-zinc-800 hover:border-zinc-700 backdrop-blur-sm transition-colors whitespace-nowrap"
-            title="Saha Boyutunu Değiştir (Olimpik / Grand / Klasik)"
-          >
-            <span>
-              {stadiumType === 'olympic'
-                ? 'Saha: Olimpik'
-                : stadiumType === 'grand_stadium'
-                  ? 'Saha: Grand'
-                  : 'Saha: Klasik'}
-            </span>
-          </button>
-
-          {/* Quick Camera Mode Switcher */}
-          <button
-            type="button"
-            tabIndex={-1}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={handleToggleCamera}
-            className="flex items-center gap-1.5 px-3 h-8 rounded-md bg-[#111111]/90 hover:bg-zinc-900 text-[#888888] hover:text-white text-xs font-medium border border-zinc-800 hover:border-zinc-700 backdrop-blur-sm transition-colors whitespace-nowrap"
-            title="Kamera Açısını Değiştir (Dinamik Takip / Tam Saha Görünümü)"
-          >
-            {cameraMode === 'dynamic' ? <Camera size={13} className="text-white" /> : <Maximize2 size={13} />}
-            <span className="hidden sm:inline">{cameraMode === 'dynamic' ? 'Kamera: Dinamik' : 'Kamera: Tam Saha'}</span>
-          </button>
-
-          {/* Touch Controls Toggle */}
-          <button
-            type="button"
-            tabIndex={-1}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setShowTouchControls((prev) => !prev)}
-            className="flex items-center gap-1.5 px-3 h-8 rounded-md bg-[#111111]/90 hover:bg-zinc-900 text-[#888888] hover:text-white text-xs font-medium border border-zinc-800 hover:border-zinc-700 backdrop-blur-sm transition-colors whitespace-nowrap"
-            title="Dokunmatik Ekran Butonlarını Aç/Kapat"
-          >
-            {showTouchControls ? <Monitor size={13} /> : <Smartphone size={13} />}
-            <span>{showTouchControls ? 'Dokunmatikleri Gizle' : 'Dokunmatik Tuşlar'}</span>
-          </button>
-        </div>
-      )}
-
       {/* GOAL CELEBRATION OVERLAY */}
       {gameState === 'goal' && (
         <GoalCelebration
@@ -762,6 +682,8 @@ export default function App() {
           onChangeSpeed={handleChangeSpeed}
           pitchColor={pitchColor}
           onChangePitchColor={handleChangePitchColor}
+          showTouchControls={showTouchControls}
+          onToggleTouchControls={() => setShowTouchControls((prev) => !prev)}
         />
       )}
 

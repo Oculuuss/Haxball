@@ -126,18 +126,86 @@
 /* Shimmer light beam sliding diagonally across the ribbon */
 @keyframes plShimmer {
   0% {
-    transform: translateX(-150%) skewX(-20deg);
+    transform: translateX(-160%) skewX(-22deg);
   }
-  50%, 100% {
-    transform: translateX(250%) skewX(-20deg);
+  55%, 100% {
+    transform: translateX(280%) skewX(-22deg);
+  }
+}
+
+/* Kinetic diagonal chevron sweep across scoring club wing */
+@keyframes plChevronSweep {
+  0% {
+    transform: translateX(-36px);
+    opacity: 0.25;
+  }
+  35% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(36px);
+    opacity: 0.35;
+  }
+}
+
+/* Broadcast GOAL lockup punch-in */
+@keyframes plGoalLockupIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px) skewX(-8deg) scale(0.92);
+    letter-spacing: 0.32em;
+  }
+  45% {
+    opacity: 1;
+    transform: translateX(2px) skewX(-6deg) scale(1.04);
+    letter-spacing: 0.14em;
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) skewX(-6deg) scale(1);
+    letter-spacing: 0.16em;
+  }
+}
+
+@keyframes plGoalLockupInRight {
+  0% {
+    opacity: 0;
+    transform: translateX(14px) skewX(-8deg) scale(0.92);
+    letter-spacing: 0.32em;
+  }
+  45% {
+    opacity: 1;
+    transform: translateX(-2px) skewX(-6deg) scale(1.04);
+    letter-spacing: 0.14em;
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) skewX(-6deg) scale(1);
+    letter-spacing: 0.16em;
+  }
+}
+
+/* Premier League center lion halo pulse on goal */
+@keyframes plLionPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(0, 255, 133, 0.85), 0 3px 12px rgba(0, 0, 0, 0.55);
+    transform: scale(1);
+  }
+  35% {
+    box-shadow: 0 0 0 8px rgba(0, 255, 133, 0.2), 0 0 24px rgba(255, 255, 255, 0.7);
+    transform: scale(1.08);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(0, 255, 133, 0), 0 3px 12px rgba(0, 0, 0, 0.55);
+    transform: scale(1);
   }
 }
 
 /* Stadium camera flash bloom */
 @keyframes plFlashWash {
   0% {
-    opacity: 1;
-    transform: scale(1.2);
+    opacity: 0.9;
+    transform: scale(1.12);
   }
   100% {
     opacity: 0;
@@ -160,14 +228,14 @@
 /* 3D Digit Roll In & Settle */
 @keyframes plDigitRollIn {
   0% {
-    transform: translateY(110%) rotateX(-65deg) scale(0.8);
+    transform: translateY(105%) rotateX(-60deg) scale(0.85);
     opacity: 0;
-    filter: brightness(2.5);
+    filter: brightness(2);
   }
-  60% {
-    transform: translateY(-6%) rotateX(0deg) scale(1.15);
+  55% {
+    transform: translateY(-8%) rotateX(0deg) scale(1.12);
     opacity: 1;
-    filter: brightness(1.6) drop-shadow(0 0 16px rgba(251, 191, 36, 0.9));
+    filter: brightness(1.35) drop-shadow(0 0 12px rgba(0, 255, 133, 0.7));
   }
   100% {
     transform: translateY(0) rotateX(0deg) scale(1);
@@ -198,7 +266,106 @@
 }
 
 .animate-pl-shimmer {
-  animation: plShimmer 1.4s infinite ease-in-out;
+  animation: plShimmer 1.35s infinite ease-in-out;
+}
+
+.animate-pl-chevron-sweep {
+  animation: plChevronSweep 1.2s ease-in-out infinite alternate;
+}
+
+.animate-pl-goal-lockup-left {
+  animation: plGoalLockupIn 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-pl-goal-lockup-right {
+  animation: plGoalLockupInRight 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-pl-lion-pulse {
+  animation: plLionPulse 1.1s cubic-bezier(0.16, 1, 0.3, 1) 2;
+}
+
+/* Full-scorebug 24/25 PL Broadcast Goal Takeover Wipe */
+@keyframes plTakeoverInLeft {
+  0% {
+    clip-path: polygon(0 0, 0 0, 0 100%, 0 100%);
+    opacity: 0.95;
+  }
+  100% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    opacity: 1;
+  }
+}
+
+@keyframes plTakeoverInRight {
+  0% {
+    clip-path: polygon(100% 0, 100% 0, 100% 100%, 100% 100%);
+    opacity: 0.95;
+  }
+  100% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    opacity: 1;
+  }
+}
+
+@keyframes plTakeoverOutLeft {
+  0% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    opacity: 1;
+  }
+  100% {
+    clip-path: polygon(0 0, 0 0, 0 100%, 0 100%);
+    opacity: 0.9;
+  }
+}
+
+@keyframes plTakeoverOutRight {
+  0% {
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    opacity: 1;
+  }
+  100% {
+    clip-path: polygon(100% 0, 100% 0, 100% 100%, 100% 100%);
+    opacity: 0.9;
+  }
+}
+
+@keyframes plGoalWordPunch {
+  0% {
+    transform: scale(0.72);
+    letter-spacing: 0.38em;
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.06);
+    letter-spacing: 0.16em;
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    letter-spacing: 0.2em;
+    opacity: 1;
+  }
+}
+
+.animate-pl-takeover-in-left {
+  animation: plTakeoverInLeft 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-pl-takeover-in-right {
+  animation: plTakeoverInRight 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-pl-takeover-out-left {
+  animation: plTakeoverOutLeft 0.44s cubic-bezier(0.7, 0, 0.84, 0) forwards;
+}
+
+.animate-pl-takeover-out-right {
+  animation: plTakeoverOutRight 0.44s cubic-bezier(0.7, 0, 0.84, 0) forwards;
+}
+
+.animate-pl-goal-word-punch {
+  animation: plGoalWordPunch 0.52s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
 }
 
 .animate-pl-roll-in {
@@ -240,12 +407,12 @@
 
 @keyframes plScorePop {
   0% {
-    transform: scale(0.65);
-    filter: brightness(2.4);
+    transform: scale(0.7);
+    filter: brightness(2.2);
   }
   45% {
-    transform: scale(1.35);
-    filter: brightness(1.8) drop-shadow(0 0 16px rgba(251, 191, 36, 0.95));
+    transform: scale(1.25);
+    filter: brightness(1.5) drop-shadow(0 0 12px rgba(0, 255, 133, 0.8));
   }
   100% {
     transform: scale(1);

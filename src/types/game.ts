@@ -21,6 +21,10 @@ export interface ClubInfo {
   secondaryColor: string;
   glowColor: string;
   ribbonGradient: string;
+  scoreboardBg: string;
+  scoreboardText: string;
+  scoreboardShard1: string;
+  scoreboardShard2: string;
   stadium: string;
   logo: string;
   characterImage: string;
@@ -37,6 +41,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#f6eb61',
     glowColor: 'rgba(200, 16, 46, 0.45)',
     ribbonGradient: 'from-[#990014] via-[#c8102e] to-amber-500',
+    scoreboardBg: '#d00d2d',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#7d061b',
+    scoreboardShard2: '#ffffff',
     stadium: 'Anfield',
     logo: '/assets/aistudio/20241203235700_Liverpool_FC_logo_2024_83e0bef3.png',
     characterImage: '/assets/aistudio/file_00000000c250820ab9350cd2af3eadb8_68744e1f.png',
@@ -51,6 +59,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#ffffff',
     glowColor: 'rgba(219, 0, 7, 0.45)',
     ribbonGradient: 'from-[#023474] via-[#db0007] to-amber-400',
+    scoreboardBg: '#ef0107',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#9c0005',
+    scoreboardShard2: '#ffffff',
     stadium: 'Emirates Stadium',
     logo: '/assets/aistudio/Arsenal-FC-Logo-Premier-League-Football-Club_5a9580df.png',
     characterImage: '/assets/aistudio/file_00000000b0c082438d85b8643cc5ff77_b764aa0a.png',
@@ -65,6 +77,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#95bfe5',
     glowColor: 'rgba(103, 14, 54, 0.45)',
     ribbonGradient: 'from-[#490024] via-[#670e36] to-sky-400',
+    scoreboardBg: '#670e36',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#95bfe5',
+    scoreboardShard2: '#480825',
     stadium: 'Villa Park',
     logo: '/assets/aistudio/Aston_Villa_07933d57.png',
     characterImage: '/assets/aistudio/file_000000002bfc81f4acb55fdc30ca14e8_17f424c0.png',
@@ -79,6 +95,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#ffffff',
     glowColor: 'rgba(227, 6, 19, 0.45)',
     ribbonGradient: 'from-[#99000b] via-[#e30613] to-amber-400',
+    scoreboardBg: '#e30613',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#111111',
+    scoreboardShard2: '#ffffff',
     stadium: 'Gtech Community Stadium',
     logo: '/assets/aistudio/Brentford_FC1_40831016.png',
     characterImage: '/assets/aistudio/20261114_114820_0000_3112428c.png',
@@ -93,6 +113,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#ffffff',
     glowColor: 'rgba(3, 70, 148, 0.45)',
     ribbonGradient: 'from-[#022a5c] via-[#034694] to-amber-300',
+    scoreboardBg: '#034694',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#6aa9ff',
+    scoreboardShard2: '#ffffff',
     stadium: 'Stamford Bridge',
     logo: '/assets/aistudio/chelsea.a22ea19b_6b6e84d2.png',
     characterImage: '/assets/aistudio/file_00000000f48881f4a27103c3d533e05a_9336cb9e.png',
@@ -107,6 +131,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#ffffff',
     glowColor: 'rgba(19, 34, 87, 0.5)',
     ribbonGradient: 'from-[#091233] via-[#132257] to-sky-400',
+    scoreboardBg: '#ffffff',
+    scoreboardText: '#132257',
+    scoreboardShard1: '#cbd5e1',
+    scoreboardShard2: '#132257',
     stadium: 'Tottenham Hotspur Stadium',
     logo: '/assets/aistudio/Tottenham_Hotspur_42880a6e.png',
     characterImage: '/assets/aistudio/file_00000000018481f4b1c82f006cfa8948_445c30d3.png',
@@ -121,6 +149,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#ffffff',
     glowColor: 'rgba(108, 171, 221, 0.48)',
     ribbonGradient: 'from-[#1c2c5b] via-[#6cabdd] to-amber-300',
+    scoreboardBg: '#6cabdd',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#1c2c5b',
+    scoreboardShard2: '#ffffff',
     stadium: 'Etihad Stadium',
     logo: '/assets/aistudio/20160808091023_Manchester_City_78c3fac6.png',
     characterImage: '/assets/aistudio/20261114_123403_0000_c56a00fd.png',
@@ -135,6 +167,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#fbe122',
     glowColor: 'rgba(218, 41, 28, 0.48)',
     ribbonGradient: 'from-[#111111] via-[#da291c] to-amber-400',
+    scoreboardBg: '#da291c',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#111111',
+    scoreboardShard2: '#fbe122',
     stadium: 'Old Trafford',
     logo: '/assets/aistudio/Manchester_United_FC_logo_71fd4534.png',
     characterImage: '/assets/aistudio/20261114_123203_0000_2_f9ca77a6.jpg',
@@ -149,6 +185,10 @@ export const CLUBS: Record<ClubId, ClubInfo> = {
     secondaryColor: '#ffffff',
     glowColor: 'rgba(0, 68, 148, 0.45)',
     ribbonGradient: 'from-[#002855] via-[#004494] to-cyan-400',
+    scoreboardBg: '#004494',
+    scoreboardText: '#ffffff',
+    scoreboardShard1: '#de2c37',
+    scoreboardShard2: '#ffffff',
     stadium: 'Portman Road',
     logo: '/assets/aistudio/960px-Ipswich_Town.svg_2c638912.png',
     characterImage: '/assets/aistudio/file_0000000051788210a1db15499d7fe5ea_0bca4f6b.png',
@@ -240,6 +280,7 @@ export interface Player {
   tapTimestamps: number[]; // timestamps of recent kick presses for 3-tap detection
   isSuperShot: boolean;
   superShotActiveTimer: number; // timer showing active super shot visual
+  mass?: number; // physical weight for inertia & shoulder-to-shoulder duels
 }
 
 export interface Ball {
@@ -249,8 +290,9 @@ export interface Ball {
   vy: number;
   radius: number;
   rotation: number;
+  spin: number; // angular velocity in rad/s (positive = clockwise, negative = counter-clockwise)
   lastTouch: TeamId | null;
-  speedTrail: { x: number; y: number; alpha: number; isSuper?: boolean }[];
+  speedTrail: { x: number; y: number; alpha: number; isSuper?: boolean; spin?: number }[];
   isSuperShot: boolean;
 }
 
@@ -264,7 +306,7 @@ export interface ReplayPlayerSnap {
 }
 
 export interface ReplayFrame {
-  ball: { x: number; y: number; vx: number; vy: number; rotation: number; isSuperShot?: boolean };
+  ball: { x: number; y: number; vx: number; vy: number; rotation: number; spin?: number; isSuperShot?: boolean };
   playerRed: ReplayPlayerSnap;
   playerBlue: ReplayPlayerSnap;
   playerRed2?: ReplayPlayerSnap;

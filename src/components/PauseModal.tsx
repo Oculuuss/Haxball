@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, RotateCcw, Home, Volume2, VolumeX, Sparkles } from 'lucide-react';
+import { Play, RotateCcw, Home, Volume2, VolumeX, Sparkles, Smartphone, Monitor } from 'lucide-react';
 import { PitchColor, PlayerSpeedMultiplier } from '../types/game';
 import { SpeedSliderNav } from './SpeedSliderNav';
 
@@ -14,6 +14,8 @@ interface PauseModalProps {
   onChangeSpeed?: (speed: PlayerSpeedMultiplier) => void;
   pitchColor?: PitchColor;
   onChangePitchColor?: (color: PitchColor) => void;
+  showTouchControls?: boolean;
+  onToggleTouchControls?: () => void;
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
@@ -27,6 +29,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onChangeSpeed,
   pitchColor = 'green',
   onChangePitchColor,
+  showTouchControls = false,
+  onToggleTouchControls,
 }) => {
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#0a0a0a]/85 backdrop-blur-md">
@@ -115,6 +119,21 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             <RotateCcw size={14} className="text-[#888888]" />
             <span>Maçı Yeniden Başlat</span>
           </button>
+
+          {onToggleTouchControls && (
+            <button
+              type="button"
+              onClick={onToggleTouchControls}
+              className="w-full h-10 px-4 rounded-md bg-[#0a0a0a] hover:bg-zinc-900 text-white font-medium text-xs flex items-center justify-center gap-2 border border-zinc-800 hover:border-zinc-700 transition-colors"
+            >
+              {showTouchControls ? (
+                <Monitor size={14} className="text-[#888888]" />
+              ) : (
+                <Smartphone size={14} className="text-[#888888]" />
+              )}
+              <span>{showTouchControls ? 'Dokunmatik Tuşları Gizle' : 'Dokunmatik Tuşları Göster'}</span>
+            </button>
+          )}
 
           <button
             type="button"
