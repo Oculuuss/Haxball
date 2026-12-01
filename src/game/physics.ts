@@ -1084,23 +1084,29 @@ export class GameEngine {
 
       // -------------------------------------------------------------
       // FALSO & KAVİS MEKANİĞİ (BALL SPIN / ANGULAR VELOCITY)
-      // Player moving/steering laterally while striking imparts true curve spin!
+      // Adjustable by user: 'high' (Çok), 'normal' (Normal), 'none' (Falsosuz)
       // -------------------------------------------------------------
-      const tangentX = -dirY;
-      const tangentY = dirX;
-      const lateralPlayerVel = player.vx * tangentX + player.vy * tangentY;
-      const lateralInput = inputLen > 0.01 ? (inputDx / inputLen) * tangentX + (inputDy / inputLen) * tangentY : 0;
-
-      // Also include side-foot strike offset between player's movement vector & player->ball normal
+      const spinSetting = this.settings.spinLevel || 'normal';
       const isOlympic = this.settings.stadiumType === 'olympic';
       const isGrand = this.settings.stadiumType === 'grand_stadium';
-      const speedNormRef = (isOlympic ? 540 : isGrand ? 390 : 300) * (this.settings.playerSpeedMultiplier || 1);
-
       const isSuper = player.isSuperShot;
-      let computedSpin = (lateralPlayerVel / speedNormRef) * 12.5 + lateralInput * 5.2;
-      if (isSuper) computedSpin *= 1.25;
-      // Blend with existing spin on the ball so glancing volleys whip naturally
-      this.ball.spin = Math.max(-19, Math.min(19, this.ball.spin * 0.25 + computedSpin));
+
+      if (spinSetting === 'none') {
+        this.ball.spin = 0;
+      } else {
+        const tangentX = -dirY;
+        const tangentY = dirX;
+        const lateralPlayerVel = player.vx * tangentX + player.vy * tangentY;
+        const lateralInput = inputLen > 0.01 ? (inputDx / inputLen) * tangentX + (inputDy / inputLen) * tangentY : 0;
+
+        const speedNormRef = (isOlympic ? 540 : isGrand ? 390 : 300) * (this.settings.playerSpeedMultiplier || 1);
+        const spinMult = spinSetting === 'high' ? 1.85 : 1.0;
+        const maxSpin = spinSetting === 'high' ? 32 : 19;
+
+        let computedSpin = ((lateralPlayerVel / speedNormRef) * 12.5 + lateralInput * 5.2) * spinMult;
+        if (isSuper) computedSpin *= 1.25;
+        this.ball.spin = Math.max(-maxSpin, Math.min(maxSpin, this.ball.spin * 0.25 + computedSpin));
+      }
 
       // 3 KERE BASILDIĞINDA: SÜPER ŞUT 2X HIZ (Hem normal hem süper şut şiddeti yarıya düşürüldü)
       const basePower = isOlympic ? 825 : isGrand ? 610 : 430;
@@ -1446,16 +1452,21 @@ export class GameEngine {
 
   private updateBallPhysics(dt: number) {
     const isGreenTurf = (this.settings.pitchColor || 'green') === 'green';
+    const spinSetting = this.settings.spinLevel || 'normal';
     let ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+
+    if (spinSetting === 'none') {
+      this.ball.spin = 0;
+    }
 
     // -------------------------------------------------------------
     // 1. MAGNUS FORCE (Falso / Kavis):
     // Spin creates perpendicular aerodynamic acceleration proportional to spin * speed!
     // -------------------------------------------------------------
-    if (ballSpeed > 55 && Math.abs(this.ball.spin) > 0.15) {
+    if (spinSetting !== 'none' && ballSpeed > 55 && Math.abs(this.ball.spin) > 0.15) {
       const perpX = -this.ball.vy / ballSpeed;
       const perpY = this.ball.vx / ballSpeed;
-      const MAGNUS_COEFF = 0.088;
+      const MAGNUS_COEFF = spinSetting === 'high' ? 0.132 : 0.088;
       const magnusAccel = this.ball.spin * ballSpeed * MAGNUS_COEFF;
       this.ball.vx += perpX * magnusAccel * dt;
       this.ball.vy += perpY * magnusAccel * dt;
@@ -1483,7 +1494,8 @@ export class GameEngine {
     }
 
     // Spin decay: slows gradually while soaring fast, decays faster on grass roll
-    const spinDecay = Math.pow(isShotSpeed ? 0.988 : 0.958, dt * 60);
+    const spinDecayRate = spinSetting === 'high' ? (isShotSpeed ? 0.992 : 0.968) : (isShotSpeed ? 0.988 : 0.958);
+    const spinDecay = Math.pow(spinDecayRate, dt * 60);
     this.ball.spin *= spinDecay;
     if (Math.abs(this.ball.spin) < 0.08) {
       this.ball.spin = 0;
@@ -1508,6 +1520,11 @@ export class GameEngine {
       this.ball.isSuperShot = false;
     }
 
+    this.updateBallVisualTrail();
+  }
+
+  public updateBallVisualTrail() {
+    const updatedSpeed = Math.hypot(this.ball.vx, this.ball.vy);
     // Speed trail for fast shots, curved spin shots & super shots
     if (updatedSpeed > 220 || Math.abs(this.ball.spin) > 4.5) {
       this.ball.speedTrail.unshift({
@@ -1566,14 +1583,24 @@ export class GameEngine {
       const velAlongNormal = rvx * nx + rvy * ny;
 
       // Glancing tangential contact imparts gentle side-spin during dribbling / tight turns
-      const tx = -ny;
-      const ty = nx;
-      const relTangentVel = (player.vx - this.ball.vx) * tx + (player.vy - this.ball.vy) * ty;
-      if (Math.abs(relTangentVel) > 45) {
-        this.ball.spin = Math.max(
-          -16,
-          Math.min(16, this.ball.spin * 0.65 + (relTangentVel / Math.max(12, this.ball.radius)) * 0.14)
-        );
+      const spinSetting = this.settings.spinLevel || 'normal';
+      if (spinSetting === 'none') {
+        this.ball.spin = 0;
+      } else {
+        const tx = -ny;
+        const ty = nx;
+        const relTangentVel = (player.vx - this.ball.vx) * tx + (player.vy - this.ball.vy) * ty;
+        if (Math.abs(relTangentVel) > 45) {
+          const dribbleMult = spinSetting === 'high' ? 1.45 : 1.0;
+          const maxDribbleSpin = spinSetting === 'high' ? 24 : 16;
+          this.ball.spin = Math.max(
+            -maxDribbleSpin,
+            Math.min(
+              maxDribbleSpin,
+              this.ball.spin * 0.65 + (relTangentVel / Math.max(12, this.ball.radius)) * 0.14 * dribbleMult
+            )
+          );
+        }
       }
 
       // Authentic circle-circle collision with realistic cushioned dribble restitution + mass ratio
@@ -2157,7 +2184,7 @@ export class GameEngine {
     }
   }
 
-  private spawnGoalConfetti(primaryColor: string) {
+  public spawnGoalConfetti(primaryColor: string) {
     const colors = [primaryColor, '#ffffff', '#fbbf24', '#38bdf8', '#a855f7'];
     for (let i = 0; i < 80; i++) {
       const angle = Math.random() * Math.PI * 2;
@@ -2177,7 +2204,7 @@ export class GameEngine {
     }
   }
 
-  private updateParticles(dt: number) {
+  public updateParticles(dt: number) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;

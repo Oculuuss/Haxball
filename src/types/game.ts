@@ -236,6 +236,8 @@ export type CameraMode = 'dynamic' | 'overview';
 
 export type PlayerSpeedMultiplier = 0.5 | 0.75 | 1 | 1.25 | 1.5 | 2;
 
+export type SpinLevel = 'high' | 'normal' | 'none';
+
 export type SetPieceType = 'throw_in' | 'corner' | 'goal_kick';
 
 export interface SetPieceState {
@@ -376,6 +378,7 @@ export interface MatchSettings {
   cameraMode?: CameraMode;
   enableSetPieces?: boolean;
   playerSpeedMultiplier?: PlayerSpeedMultiplier;
+  spinLevel?: SpinLevel;
   hostLocalPlayers?: 1 | 2;
   guestLocalPlayers?: 1 | 2;
   onlineRedCount?: number;

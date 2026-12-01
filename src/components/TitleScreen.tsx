@@ -23,6 +23,7 @@ import {
   MatchSettings,
   PitchColor,
   PlayerSpeedMultiplier,
+  SpinLevel,
   StadiumType,
   TeamId,
 } from '../types/game';
@@ -212,7 +213,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   defaultSettings,
   onlineRoomState,
 }) => {
-  const [activeTab, setActiveTab] = useState<'ai' | 'local' | 'online'>('ai');
+  const [activeTab, setActiveTab] = useState<'ai' | 'local' | 'online'>(
+    onlineRoomState.code || onlineRoomState.errorMessage ? 'online' : 'ai'
+  );
 
   // Club selections
   const [homeClub, setHomeClub] = useState<ClubId>(defaultSettings.homeClub || 'liverpool');
@@ -230,6 +233,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [playerSpeedMultiplier, setPlayerSpeedMultiplier] = useState<PlayerSpeedMultiplier>(
     defaultSettings.playerSpeedMultiplier || 1
   );
+  const [spinLevel, setSpinLevel] = useState<SpinLevel>(defaultSettings.spinLevel || 'normal');
   const [hostLocalPlayers, setHostLocalPlayers] = useState<1 | 2>(defaultSettings.hostLocalPlayers || 1);
 
   // Online Room State
@@ -272,6 +276,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       matchFormat,
       enableSetPieces,
       playerSpeedMultiplier,
+      spinLevel,
       hostLocalPlayers: 1,
       guestLocalPlayers: 1,
     });
@@ -294,6 +299,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       matchFormat,
       enableSetPieces,
       playerSpeedMultiplier,
+      spinLevel,
       hostLocalPlayers,
       guestLocalPlayers: 1,
     });
@@ -318,6 +324,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         matchFormat,
         enableSetPieces,
         playerSpeedMultiplier,
+        spinLevel,
       },
       playerNameInput.trim() || undefined
     );
@@ -360,6 +367,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const roomPitchColor = (roomSettings.pitchColor as PitchColor) || pitchColor;
   const roomSetPieces = roomSettings.enableSetPieces !== undefined ? roomSettings.enableSetPieces : enableSetPieces;
   const roomSpeed = (roomSettings.playerSpeedMultiplier as PlayerSpeedMultiplier) || playerSpeedMultiplier;
+  const roomSpinLevel = (roomSettings.spinLevel as SpinLevel) || spinLevel;
 
   const redCaptainId = onlineRedPlayers[0]?.id;
   const blueCaptainId = onlineBluePlayers[0]?.id;
@@ -662,8 +670,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Speed Slider + Pitch Color + Set Pieces Toggle */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-stretch">
+                {/* Speed Slider + Pitch Color + Set Pieces + Falso */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-stretch">
                   <SpeedSliderNav
                     value={playerSpeedMultiplier}
                     onChange={setPlayerSpeedMultiplier}
@@ -671,13 +679,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     theme="sports"
                   />
 
-                  <div className="flex items-center justify-between gap-3 bg-slate-50 px-3.5 py-3 rounded-md border border-slate-200">
-                    <div>
+                  <div className="flex items-center justify-between gap-2 bg-slate-50 px-3.5 py-3 rounded-md border border-slate-200">
+                    <div className="min-w-0">
                       <span className="block text-xs font-semibold text-slate-800">
                         Saha Çimi
                       </span>
-                      <span className="block text-[11px] text-slate-500 mt-0.5">
-                        Zemin rengi seçimi
+                      <span className="block text-[11px] text-slate-500 mt-0.5 truncate">
+                        Zemin rengi
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-white border border-slate-200 shrink-0">
@@ -687,7 +695,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           soundManager.playClick();
                           setPitchColor('green');
                         }}
-                        className={`h-8 px-2.5 rounded text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                        className={`h-8 px-2 rounded text-xs font-semibold flex items-center gap-1 transition-colors ${
                           pitchColor === 'green'
                             ? 'bg-[#0b46b5] text-white'
                             : 'text-slate-600 hover:text-[#04215d]'
@@ -702,7 +710,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           soundManager.playClick();
                           setPitchColor('black');
                         }}
-                        className={`h-8 px-2.5 rounded text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                        className={`h-8 px-2 rounded text-xs font-semibold flex items-center gap-1 transition-colors ${
                           pitchColor === 'black'
                             ? 'bg-[#0b46b5] text-white'
                             : 'text-slate-600 hover:text-[#04215d]'
@@ -714,13 +722,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 bg-slate-50 px-3.5 py-3 rounded-md border border-slate-200">
-                    <div>
+                  <div className="flex items-center justify-between gap-2 bg-slate-50 px-3.5 py-3 rounded-md border border-slate-200">
+                    <div className="min-w-0">
                       <span className="block text-xs font-semibold text-slate-800">
                         Taç, Korner ve Aut
                       </span>
-                      <span className="block text-[11px] text-slate-500 mt-0.5">
-                        Kapalıyken çizgilerden seker
+                      <span className="block text-[11px] text-slate-500 mt-0.5 truncate">
+                        Çizgi kuralları
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-white border border-slate-200 shrink-0">
@@ -730,7 +738,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           soundManager.playClick();
                           setEnableSetPieces(true);
                         }}
-                        className={`h-8 px-2.5 rounded text-xs font-semibold transition-colors ${
+                        className={`h-8 px-2 rounded text-xs font-semibold transition-colors ${
                           enableSetPieces
                             ? 'bg-[#0b46b5] text-white'
                             : 'text-slate-600 hover:text-[#04215d]'
@@ -744,7 +752,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           soundManager.playClick();
                           setEnableSetPieces(false);
                         }}
-                        className={`h-8 px-2.5 rounded text-xs font-semibold transition-colors ${
+                        className={`h-8 px-2 rounded text-xs font-semibold transition-colors ${
                           !enableSetPieces
                             ? 'bg-[#0b46b5] text-white'
                             : 'text-slate-600 hover:text-[#04215d]'
@@ -752,6 +760,41 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       >
                         Kapalı
                       </button>
+                    </div>
+                  </div>
+
+                  {/* Falso (Ball Spin) 3-Option Selector */}
+                  <div className="flex flex-col justify-center bg-slate-50 px-3.5 py-3 rounded-md border border-slate-200">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-semibold text-slate-800">
+                        Falso (Kavis)
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        Top dönüşü
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-white border border-slate-200">
+                      {([
+                        { id: 'high', label: 'Çok' },
+                        { id: 'normal', label: 'Normal' },
+                        { id: 'none', label: 'Falsosuz' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            soundManager.playClick();
+                            setSpinLevel(opt.id);
+                          }}
+                          className={`h-8 px-1.5 rounded text-xs font-semibold transition-colors whitespace-nowrap ${
+                            spinLevel === opt.id
+                              ? 'bg-[#0b46b5] text-white'
+                              : 'text-slate-600 hover:text-[#04215d]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -883,7 +926,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           type="text"
                           placeholder="Örn: HAX82"
                           value={joinCodeInput}
-                          onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                          onChange={(e) =>
+                            setJoinCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                          }
                           maxLength={6}
                           className="w-full h-11 bg-slate-50 border border-slate-300 rounded-md px-3 text-base text-slate-900 placeholder-slate-400 font-mono tracking-[0.2em] uppercase focus:outline-none focus:border-[#0b46b5]"
                         />
@@ -1194,17 +1239,51 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       </div>
                     </div>
 
-                    {onlineRoomState.isHost && (
-                      <SpeedSliderNav
-                        value={roomSpeed}
-                        onChange={(spd) => {
-                          setPlayerSpeedMultiplier(spd);
-                          onlineManager.updateRoomSettings({ playerSpeedMultiplier: spd });
-                        }}
-                        variant="compact"
-                        theme="sports"
-                      />
-                    )}
+                    {/* Falso + Speed Row inside Online Room */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Falso (Kavis)
+                        </label>
+                        <div className="grid grid-cols-3 gap-1">
+                          {([
+                            { id: 'high', label: 'Çok' },
+                            { id: 'normal', label: 'Normal' },
+                            { id: 'none', label: 'Falsosuz' },
+                          ] as const).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={!onlineRoomState.isHost}
+                              onClick={() => {
+                                soundManager.playClick();
+                                setSpinLevel(opt.id);
+                                onlineManager.updateRoomSettings({ spinLevel: opt.id });
+                              }}
+                              className={`h-8 px-2 rounded text-xs font-semibold border transition-colors whitespace-nowrap disabled:cursor-default ${
+                                roomSpinLevel === opt.id
+                                  ? 'bg-[#0b46b5] text-white border-[#0b46b5]'
+                                  : 'bg-slate-50 border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {onlineRoomState.isHost && (
+                        <SpeedSliderNav
+                          value={roomSpeed}
+                          onChange={(spd) => {
+                            setPlayerSpeedMultiplier(spd);
+                            onlineManager.updateRoomSettings({ playerSpeedMultiplier: spd });
+                          }}
+                          variant="compact"
+                          theme="sports"
+                        />
+                      )}
+                    </div>
                   </div>
 
                   {onlineRoomState.errorMessage && (

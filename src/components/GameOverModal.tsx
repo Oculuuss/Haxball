@@ -8,6 +8,8 @@ interface GameOverModalProps {
   hasReplays: boolean;
   homeClub?: ClubId;
   awayClub?: ClubId;
+  isOnline?: boolean;
+  isHost?: boolean;
   onWatchReplay: () => void;
   onRematch: () => void;
   onHome: () => void;
@@ -18,6 +20,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   hasReplays,
   homeClub = 'liverpool',
   awayClub = 'ipswich',
+  isOnline = false,
+  isHost = true,
   onWatchReplay,
   onRematch,
   onHome,
@@ -127,14 +131,20 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
         {/* Action Buttons */}
         <div className="space-y-2">
-          <button
-            type="button"
-            onClick={onRematch}
-            className="w-full h-10 px-4 rounded-full bg-white hover:bg-zinc-200 text-[#0a0a0a] font-medium text-sm flex items-center justify-center gap-2 transition-colors"
-          >
-            <RotateCcw size={15} />
-            <span>Tekrar Oyna</span>
-          </button>
+          {!isOnline || isHost ? (
+            <button
+              type="button"
+              onClick={onRematch}
+              className="w-full h-10 px-4 rounded-full bg-white hover:bg-zinc-200 text-[#0a0a0a] font-medium text-sm flex items-center justify-center gap-2 transition-colors"
+            >
+              <RotateCcw size={15} />
+              <span>Tekrar Oyna</span>
+            </button>
+          ) : (
+            <div className="w-full h-10 px-4 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-400 font-medium text-xs flex items-center justify-center">
+              Kurucunun tekrar başlatması bekleniyor...
+            </div>
+          )}
 
           {hasReplays ? (
             <button

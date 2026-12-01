@@ -10,7 +10,7 @@ import { PauseModal } from './components/PauseModal';
 import { GameOverModal } from './components/GameOverModal';
 import { ReplayPlayer } from './components/ReplayPlayer';
 import { TouchControls } from './components/TouchControls';
-import { CameraMode, CLUBS, GameState, GoalReplay, MatchSettings, MatchStats, PitchColor, PlayerSpeedMultiplier, SetPieceState, StadiumType, TeamId } from './types/game';
+import { CameraMode, CLUBS, GameState, GoalReplay, MatchSettings, MatchStats, PitchColor, PlayerSpeedMultiplier, SetPieceState, SpinLevel, StadiumType, TeamId } from './types/game';
 import { onlineManager, OnlineRoomState } from './online/onlineManager';
 import { Zap } from 'lucide-react';
 
@@ -28,6 +28,7 @@ const DEFAULT_SETTINGS: MatchSettings = {
   cameraMode: 'dynamic',
   enableSetPieces: true,
   playerSpeedMultiplier: 1,
+  spinLevel: 'normal',
   matchFormat: '1v1',
   hostLocalPlayers: 1,
   guestLocalPlayers: 1,
@@ -138,9 +139,13 @@ export default function App() {
     };
 
     engine.onMatchEnd = () => {
-      setMatchStats(engine.getStats());
+      const stats = engine.getStats();
+      setMatchStats(stats);
       setReplays([...engine.goalReplays]);
       setGameState('gameover');
+      if (engine.settings.mode === 'online_room' && onlineManager.roomState.isHost) {
+        onlineManager.sendMatchEnd(stats);
+      }
     };
 
     // Setup Online Manager Callbacks
@@ -179,8 +184,12 @@ export default function App() {
         eng.ball.y = data.ball.y;
         eng.ball.vx = data.ball.vx;
         eng.ball.vy = data.ball.vy;
+        if (typeof data.ball.rotation === 'number') {
+          eng.ball.rotation = data.ball.rotation;
+        }
         eng.ball.spin = data.ball.spin || 0;
         eng.ball.isSuperShot = !!data.ball.isSuperShot;
+        eng.updateBallVisualTrail();
 
         if (Array.isArray(data.players)) {
           const active = eng.getActivePlayers();
@@ -201,27 +210,91 @@ export default function App() {
 
         eng.playerRed.score = data.scoreRed;
         eng.playerBlue.score = data.scoreBlue;
+        eng.timeRemaining = data.timeRemaining;
+        eng.isOvertime = data.isOvertime;
         setRedScore(data.scoreRed);
         setBlueScore(data.scoreBlue);
         setTimeRemaining(data.timeRemaining);
         setIsOvertime(data.isOvertime);
+
+        if (data.setPiece) {
+          const wasActive = eng.setPiece.active;
+          const prevType = eng.setPiece.type;
+          const prevTeam = eng.setPiece.team;
+          eng.setPiece = { ...data.setPiece };
+          if (
+            data.setPiece.active !== wasActive ||
+            (data.setPiece.active &&
+              (data.setPiece.type !== prevType || data.setPiece.team !== prevTeam))
+          ) {
+            setSetPieceBanner(data.setPiece.active ? { ...data.setPiece } : null);
+          }
+        }
+
+        if (typeof data.countdownNumber === 'number') {
+          eng.countdownNumber = data.countdownNumber;
+          setCountdown(data.countdownNumber);
+        }
+
+        if (data.gameState && eng.gameState !== data.gameState && eng.gameState !== 'gameover') {
+          eng.gameState = data.gameState;
+          setGameState(data.gameState);
+          if (data.gameState === 'playing') {
+            setLastScorer(null);
+          } else {
+            setSetPieceBanner(null);
+          }
+        }
       }
     };
 
     onlineManager.onGoalEvent = (scoringTeam) => {
       if (engineRef.current && !onlineManager.roomState.isHost) {
+        const eng = engineRef.current;
+        eng.gameState = 'goal';
+        eng.lastScorer = scoringTeam;
+        eng.cameraShake = 18;
+        eng.spawnGoalConfetti(scoringTeam === 'red' ? '#ef4444' : '#3b82f6');
         triggerGoal(scoringTeam);
         setGameState('goal');
-        setTimeout(() => {
-          if (engineRef.current) {
-            engineRef.current.resetToKickoff(scoringTeam);
-          }
-        }, 2800);
+      }
+    };
+
+    onlineManager.onMatchEnd = (stats, remoteReplays) => {
+      if (engineRef.current && !onlineManager.roomState.isHost) {
+        engineRef.current.gameState = 'gameover';
+        soundManager.playWhistle(true);
+        setMatchStats(stats);
+        setReplays(Array.isArray(remoteReplays) ? remoteReplays : []);
+        setSetPieceBanner(null);
+        setGameState('gameover');
       }
     };
 
     onlineManager.onRematchRequested = () => {
-      handleRestart();
+      if (engineRef.current && !onlineManager.roomState.isHost) {
+        soundManager.stopGoalTheme();
+        lastTimeRef.current = 0;
+        engineRef.current.startMatch();
+        setTimeRemaining(engineRef.current.settings.durationSeconds);
+        setRedScore(0);
+        setBlueScore(0);
+        setIsOvertime(false);
+        setLastScorer(null);
+        setSetPieceBanner(null);
+        setReplays([]);
+        setGameState('countdown');
+      }
+    };
+
+    onlineManager.onConnectionLost = () => {
+      if (engineRef.current && engineRef.current.settings.mode === 'online_room') {
+        soundManager.stopGoalTheme();
+        engineRef.current.gameState = 'menu';
+        setSetPieceBanner(null);
+        setLastScorer(null);
+        setGameState('menu');
+      }
     };
 
     // Canvas resize handling
@@ -263,6 +336,11 @@ export default function App() {
 
     // 60FPS Game Loop
     let syncThrottleCounter = 0;
+    let guestInputCounter = 0;
+    let lastGuestDx = 0;
+    let lastGuestDy = 0;
+    let lastGuestKick = false;
+
     const gameLoop = (timestamp: number) => {
       if (!lastTimeRef.current) {
         lastTimeRef.current = timestamp;
@@ -284,11 +362,25 @@ export default function App() {
           engine.update(rawDt);
 
           // If Host in online match, broadcast authoritative sync state to all peers
-          if (isOnline && isHost && engine.gameState === 'playing') {
+          if (
+            isOnline &&
+            isHost &&
+            (engine.gameState === 'playing' ||
+              engine.gameState === 'countdown' ||
+              engine.gameState === 'goal')
+          ) {
             syncThrottleCounter++;
             if (syncThrottleCounter % 2 === 0) {
               onlineManager.sendSyncState({
-                ball: { x: engine.ball.x, y: engine.ball.y, vx: engine.ball.vx, vy: engine.ball.vy, spin: engine.ball.spin, isSuperShot: engine.ball.isSuperShot },
+                ball: {
+                  x: engine.ball.x,
+                  y: engine.ball.y,
+                  vx: engine.ball.vx,
+                  vy: engine.ball.vy,
+                  rotation: engine.ball.rotation,
+                  spin: engine.ball.spin,
+                  isSuperShot: engine.ball.isSuperShot,
+                },
                 players: engine.getActivePlayers().map((p) => ({
                   onlineId: p.onlineId,
                   x: p.x,
@@ -302,34 +394,68 @@ export default function App() {
                 scoreBlue: engine.playerBlue.score,
                 timeRemaining: engine.timeRemaining,
                 isOvertime: engine.isOvertime,
+                gameState: engine.gameState,
+                countdownNumber: engine.countdownNumber,
+                setPiece: engine.setPiece,
               });
             }
           }
         } else {
-          // Guest in online match: read local input (supports WASD, Arrows, and Touch)
-          const kb = engine.keyboard;
+          // Guest in online match: animate particles/camera shake & send local input during active play
+          if (engine.cameraShake > 0) {
+            engine.cameraShake = Math.max(0, engine.cameraShake - rawDt * 25);
+          }
+          engine.updateParticles(rawDt);
+
           const myOnlinePlayer = engine.getActivePlayers().find(
             (p) => p.onlineId === onlineManager.roomState.myId
           );
-          const myTouch = myOnlinePlayer?.id === 'red' ? engine.touchRed : engine.touchBlue;
-
-          let dx = 0;
-          let dy = 0;
-          if (kb.isDown('ArrowUp') || kb.isDown('KeyW') || kb.isDown('Numpad8')) dy -= 1;
-          if (kb.isDown('ArrowDown') || kb.isDown('KeyS') || kb.isDown('Numpad5')) dy += 1;
-          if (kb.isDown('ArrowLeft') || kb.isDown('KeyA') || kb.isDown('Numpad4')) dx -= 1;
-          if (kb.isDown('ArrowRight') || kb.isDown('KeyD') || kb.isDown('Numpad6')) dx += 1;
-
-          if (myTouch.x !== 0 || myTouch.y !== 0) {
-            dx = myTouch.x;
-            dy = myTouch.y;
+          if (myOnlinePlayer && myOnlinePlayer.superShotActiveTimer > 0) {
+            myOnlinePlayer.superShotActiveTimer = Math.max(0, myOnlinePlayer.superShotActiveTimer - rawDt);
+            if (myOnlinePlayer.superShotActiveTimer <= 0) {
+              myOnlinePlayer.isSuperShot = false;
+            }
           }
 
-          const kick = kb.isJustPressed('KeyP') || kb.isDown('KeyP') || kb.isJustPressed('Space') || kb.isDown('Space') || myTouch.kick;
-          const isSuper = !!myOnlinePlayer?.isSuperShot;
+          if (engine.gameState === 'playing') {
+            const kb = engine.keyboard;
+            const myTouch = myOnlinePlayer?.id === 'red' ? engine.touchRed : engine.touchBlue;
 
-          kb.endFrame();
-          onlineManager.sendInput({ dx, dy, kick, isSuper });
+            let dx = 0;
+            let dy = 0;
+            if (kb.isDown('ArrowUp') || kb.isDown('KeyW') || kb.isDown('Numpad8')) dy -= 1;
+            if (kb.isDown('ArrowDown') || kb.isDown('KeyS') || kb.isDown('Numpad5')) dy += 1;
+            if (kb.isDown('ArrowLeft') || kb.isDown('KeyA') || kb.isDown('Numpad4')) dx -= 1;
+            if (kb.isDown('ArrowRight') || kb.isDown('KeyD') || kb.isDown('Numpad6')) dx += 1;
+
+            if (myTouch.x !== 0 || myTouch.y !== 0) {
+              dx = myTouch.x;
+              dy = myTouch.y;
+            }
+
+            const kickJustPressed = kb.isJustPressed('KeyP') || kb.isJustPressed('Space');
+            if (kickJustPressed && myOnlinePlayer) {
+              engine.registerKickTap(myOnlinePlayer);
+            }
+
+            const kick =
+              kickJustPressed ||
+              kb.isDown('KeyP') ||
+              kb.isDown('Space') ||
+              myTouch.kick;
+            const isSuper = !!myOnlinePlayer?.isSuperShot;
+
+            kb.endFrame();
+
+            guestInputCounter++;
+            const changed = dx !== lastGuestDx || dy !== lastGuestDy || kick !== lastGuestKick;
+            if (changed || isSuper || guestInputCounter % 2 === 0) {
+              lastGuestDx = dx;
+              lastGuestDy = dy;
+              lastGuestKick = kick;
+              onlineManager.sendInput({ dx, dy, kick, isSuper });
+            }
+          }
         }
 
         renderer.render();
@@ -485,6 +611,16 @@ export default function App() {
     setSettings((prev) => ({ ...prev, playerSpeedMultiplier: speed }));
     if (engineRef.current) {
       engineRef.current.settings.playerSpeedMultiplier = speed;
+    }
+  }, []);
+
+  const handleChangeSpinLevel = useCallback((spin: SpinLevel) => {
+    setSettings((prev) => ({ ...prev, spinLevel: spin }));
+    if (engineRef.current) {
+      engineRef.current.settings.spinLevel = spin;
+      if (spin === 'none') {
+        engineRef.current.ball.spin = 0;
+      }
     }
   }, []);
 
@@ -682,6 +818,8 @@ export default function App() {
           onChangeSpeed={handleChangeSpeed}
           pitchColor={pitchColor}
           onChangePitchColor={handleChangePitchColor}
+          spinLevel={settings.spinLevel || 'normal'}
+          onChangeSpinLevel={handleChangeSpinLevel}
           showTouchControls={showTouchControls}
           onToggleTouchControls={() => setShowTouchControls((prev) => !prev)}
         />
@@ -694,6 +832,8 @@ export default function App() {
           hasReplays={replays.length > 0}
           homeClub={settings.homeClub || 'liverpool'}
           awayClub={settings.awayClub || 'ipswich'}
+          isOnline={isOnline}
+          isHost={onlineRoomState.isHost}
           onWatchReplay={handleWatchReplays}
           onRematch={handleRestart}
           onHome={handleHome}

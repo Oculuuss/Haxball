@@ -1,4 +1,13 @@
-import { ClubId, MatchSettings, OnlineRosterEntry, TeamId } from '../types/game';
+import {
+  ClubId,
+  GameState,
+  GoalReplay,
+  MatchSettings,
+  MatchStats,
+  OnlineRosterEntry,
+  SetPieceState,
+  TeamId,
+} from '../types/game';
 
 export interface OnlineRoomState {
   code: string;
@@ -23,8 +32,33 @@ export interface SyncPlayerSnapshot {
   isSuperShot?: boolean;
 }
 
+export interface SyncStatePayload {
+  ball: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    rotation?: number;
+    spin?: number;
+    isSuperShot?: boolean;
+  };
+  players?: SyncPlayerSnapshot[];
+  scoreRed: number;
+  scoreBlue: number;
+  timeRemaining: number;
+  isOvertime: boolean;
+  gameState?: GameState;
+  countdownNumber?: number;
+  setPiece?: SetPieceState;
+}
+
 export class OnlineManager {
   private ws: WebSocket | null = null;
+  private connectPromise: Promise<WebSocket> | null = null;
+  private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  private pendingAckResolve: ((ok: boolean) => void) | null = null;
+  private intentionalLeave = false;
+
   public roomState: OnlineRoomState = {
     code: '',
     myId: '',
@@ -46,26 +80,81 @@ export class OnlineManager {
     kick: boolean;
     isSuper: boolean;
   }) => void;
-  public onSyncState?: (data: {
-    ball: { x: number; y: number; vx: number; vy: number; spin?: number; isSuperShot?: boolean };
-    players?: SyncPlayerSnapshot[];
-    scoreRed: number;
-    scoreBlue: number;
-    timeRemaining: number;
-    isOvertime: boolean;
-  }) => void;
+  public onSyncState?: (data: SyncStatePayload) => void;
   public onGoalEvent?: (team: TeamId) => void;
+  public onMatchEnd?: (stats: MatchStats, replays?: GoalReplay[]) => void;
   public onRematchRequested?: () => void;
+  public onConnectionLost?: (reason: string) => void;
+
+  private startHeartbeat() {
+    this.stopHeartbeat();
+    this.heartbeatInterval = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        try {
+          this.ws.send(JSON.stringify({ type: 'ping' }));
+        } catch {
+          // ignore
+        }
+      }
+    }, 18000);
+  }
+
+  private stopHeartbeat() {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+  }
+
+  private resolvePendingAck(ok: boolean) {
+    if (this.pendingAckResolve) {
+      const fn = this.pendingAckResolve;
+      this.pendingAckResolve = null;
+      fn(ok);
+    }
+  }
 
   private connect(): Promise<WebSocket> {
-    return new Promise((resolve, reject) => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        resolve(this.ws);
-        return;
-      }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      return Promise.resolve(this.ws);
+    }
 
+    if (this.connectPromise) {
+      return this.connectPromise;
+    }
+
+    // Close stale half-dead socket if any
+    if (this.ws && this.ws.readyState !== WebSocket.CLOSED) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+
+    this.intentionalLeave = false;
+
+    this.connectPromise = new Promise((resolve, reject) => {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}`;
+      const wsUrl = `${protocol}//${window.location.host}/ws`;
+
+      let settled = false;
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.connectPromise = null;
+          this.roomState.status = 'disconnected';
+          this.roomState.errorMessage = 'Sunucu bağlantısı zaman aşımına uğradı. Lütfen tekrar deneyin.';
+          this.notifyUpdate();
+          try {
+            socket.close();
+          } catch {
+            // ignore
+          }
+          reject(new Error('WebSocket connection timeout'));
+        }
+      }, 8000);
 
       const socket = new WebSocket(wsUrl);
       this.ws = socket;
@@ -74,18 +163,63 @@ export class OnlineManager {
       this.notifyUpdate();
 
       socket.onopen = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        this.connectPromise = null;
+        this.startHeartbeat();
         resolve(socket);
       };
 
       socket.onerror = (err) => {
-        this.roomState.status = 'disconnected';
-        this.roomState.errorMessage = 'Sunucuya bağlanılamadı.';
-        this.notifyUpdate();
-        reject(err);
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeout);
+          this.connectPromise = null;
+          this.stopHeartbeat();
+          this.roomState.status = 'disconnected';
+          this.roomState.errorMessage = 'Sunucuya bağlanılamadı. Lütfen tekrar deneyin.';
+          this.notifyUpdate();
+          reject(err);
+        }
       };
 
       socket.onclose = () => {
-        if (this.roomState.status !== 'disconnected') {
+        clearTimeout(timeout);
+        this.connectPromise = null;
+        this.stopHeartbeat();
+        this.resolvePendingAck(false);
+
+        if (this.ws === socket) {
+          this.ws = null;
+        }
+
+        if (!settled) {
+          settled = true;
+          this.roomState.status = 'disconnected';
+          this.roomState.errorMessage = 'Sunucu bağlantısı kurulamadı.';
+          this.notifyUpdate();
+          reject(new Error('WebSocket closed before opening'));
+          return;
+        }
+
+        const wasInRoomOrMatch = Boolean(this.roomState.code);
+        if (!this.intentionalLeave && wasInRoomOrMatch) {
+          const reason = 'Oda bağlantısı kesildi. Lütfen tekrar oda kurun veya katılın.';
+          this.roomState = {
+            code: '',
+            myId: '',
+            isHost: false,
+            myTeam: 'red',
+            status: 'disconnected',
+            players: [],
+            homeClub: 'liverpool',
+            awayClub: 'ipswich',
+            errorMessage: reason,
+          };
+          this.notifyUpdate();
+          this.onConnectionLost?.(reason);
+        } else if (this.roomState.status !== 'disconnected') {
           this.roomState.status = 'disconnected';
           this.notifyUpdate();
         }
@@ -95,6 +229,8 @@ export class OnlineManager {
         this.handleMessage(event.data);
       };
     });
+
+    return this.connectPromise;
   }
 
   private applyRoomSnapshot(msg: any) {
@@ -129,6 +265,9 @@ export class OnlineManager {
       const msg = JSON.parse(raw);
 
       switch (msg.type) {
+        case 'pong':
+          break;
+
         case 'room_created':
           this.roomState = {
             code: msg.code,
@@ -142,6 +281,7 @@ export class OnlineManager {
             roomSettings: msg.settings,
           };
           this.notifyUpdate();
+          this.resolvePendingAck(true);
           break;
 
         case 'room_joined':
@@ -158,6 +298,7 @@ export class OnlineManager {
           };
           this.applyRoomSnapshot(msg);
           this.notifyUpdate();
+          this.resolvePendingAck(true);
           break;
 
         case 'room_state':
@@ -184,12 +325,17 @@ export class OnlineManager {
           this.onGoalEvent?.(msg.team);
           break;
 
+        case 'match_end':
+          this.onMatchEnd?.(msg.stats, msg.replays);
+          break;
+
         case 'rematch_request':
           this.onRematchRequested?.();
           break;
 
         case 'peer_left':
           if (msg.closed) {
+            const closeMsg = msg.message || 'Oda kurucusu odadan ayrıldı.';
             this.roomState = {
               code: '',
               myId: '',
@@ -199,17 +345,20 @@ export class OnlineManager {
               players: [],
               homeClub: 'liverpool',
               awayClub: 'ipswich',
-              errorMessage: msg.message,
+              errorMessage: closeMsg,
             };
+            this.notifyUpdate();
+            this.onConnectionLost?.(closeMsg);
           } else {
             this.roomState.errorMessage = msg.message;
+            this.notifyUpdate();
           }
-          this.notifyUpdate();
           break;
 
         case 'error':
           this.roomState.errorMessage = msg.message;
           this.notifyUpdate();
+          this.resolvePendingAck(false);
           break;
       }
     } catch {
@@ -221,9 +370,28 @@ export class OnlineManager {
     this.onRoomUpdate?.({ ...this.roomState, players: [...this.roomState.players] });
   }
 
-  public async createRoom(settings: MatchSettings, playerName?: string) {
+  private waitForAck(timeoutMs = 8000): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.pendingAckResolve) {
+          this.pendingAckResolve = null;
+          this.roomState.errorMessage = 'Sunucudan yanıt alınamadı. Lütfen tekrar deneyin.';
+          this.notifyUpdate();
+          resolve(false);
+        }
+      }, timeoutMs);
+
+      this.pendingAckResolve = (ok: boolean) => {
+        clearTimeout(timer);
+        resolve(ok);
+      };
+    });
+  }
+
+  public async createRoom(settings: MatchSettings, playerName?: string): Promise<boolean> {
     try {
       const socket = await this.connect();
+      const ackPromise = this.waitForAck();
       socket.send(
         JSON.stringify({
           type: 'create_room',
@@ -231,14 +399,17 @@ export class OnlineManager {
           playerName,
         })
       );
+      return await ackPromise;
     } catch (e) {
       console.error(e);
+      return false;
     }
   }
 
-  public async joinRoom(code: string, playerName?: string) {
+  public async joinRoom(code: string, playerName?: string): Promise<boolean> {
     try {
       const socket = await this.connect();
+      const ackPromise = this.waitForAck();
       socket.send(
         JSON.stringify({
           type: 'join_room',
@@ -246,8 +417,10 @@ export class OnlineManager {
           playerName,
         })
       );
+      return await ackPromise;
     } catch (e) {
       console.error(e);
+      return false;
     }
   }
 
@@ -286,7 +459,7 @@ export class OnlineManager {
     }
   }
 
-  public sendSyncState(data: any) {
+  public sendSyncState(data: SyncStatePayload) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'sync_state', ...data }));
     }
@@ -298,6 +471,12 @@ export class OnlineManager {
     }
   }
 
+  public sendMatchEnd(stats: MatchStats, replays?: GoalReplay[]) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'match_end', stats, replays }));
+    }
+  }
+
   public sendRematch() {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'rematch_request' }));
@@ -305,10 +484,15 @@ export class OnlineManager {
   }
 
   public leaveRoom() {
+    this.intentionalLeave = true;
+    this.stopHeartbeat();
+    this.resolvePendingAck(false);
     if (this.ws) {
       try {
         this.ws.close();
-      } catch {}
+      } catch {
+        // ignore
+      }
       this.ws = null;
     }
     this.roomState = {
